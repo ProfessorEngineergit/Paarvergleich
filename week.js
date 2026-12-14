@@ -143,10 +143,20 @@
   W = load();
 
   // ---------- Woche ----------
+  // Abgelaufene, aber nicht abgeschlossene Woche: wird wie „Neue Woche planen“ abgeschlossen,
+  // danach erscheint die aktuelle Wochenplanung. Zurück in alte Wochen gibt es nicht.
+  let autoNote = null;
+  const weekEnded = c => { const e = parseIso(mondayIso(c.start)); e.setDate(e.getDate() + 7); return e <= new Date(); };
   function cur() {
+    let start = defaultStart();
+    if (W.cur && weekEnded(W.cur)) {
+      autoNote = { label: weekLabel(W.cur.start), n: W.cur.projects.filter(p => p.status === 'open' || p.status === 'moved').length };
+      closeWeek();
+      start = iso(mondayOf(new Date()));
+    }
     if (!W.cur) {
       // Nicht erledigte Projekte der Vorwoche werden übernommen.
-      W.cur = { start: defaultStart(), hours: null, imp: [], urg: [], log: [],
+      W.cur = { start, hours: null, imp: [], urg: [], log: [],
         projects: W.backlog.map(b => ({ ...b, carried: true, keep: false, status: 'open' })) };
       W.backlog = [];
       save();
@@ -381,8 +391,10 @@
     const carried = c.projects.filter(p => p.carried && p.status === 'open');
     const fresh = c.projects.filter(p => !p.carried && p.status === 'open');
     const planActs = ['edit', 'move', 'drop'];
-    $('wCarried').innerHTML = carried.length ? carried.map(p => rowHtml(p, planActs)).join('')
-      : '<p class="muted small">Keine offenen Projekte aus der letzten Woche.</p>';
+    const note = autoNote ? `<p class="hint ok-note">${esc(autoNote.label)} war abgelaufen und wurde abgeschlossen${autoNote.n ? `; ${autoNote.n} offene bzw. verschobene Projekte sind übernommen` : ''}. Hier die aktuelle Wochenplanung.</p>` : '';
+    autoNote = null;
+    $('wCarried').innerHTML = note + (carried.length ? carried.map(p => rowHtml(p, planActs)).join('')
+      : '<p class="muted small">Keine offenen Projekte aus der letzten Woche.</p>');
     $('wList').innerHTML = fresh.length ? fresh.map(p => rowHtml(p, planActs)).join('') : '';
     $('wParked').innerHTML = parkedHtml('Verschoben oder gestrichen', c.projects.filter(p => p.status === 'moved' || p.status === 'dropped'), ['restore']);
     $('wTrack2').innerHTML = trackingHtml();
@@ -433,6 +445,7 @@
   const MONTHS = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
   let pickMonth = null; // erster Tag des angezeigten Monats
   function setStart(mon) {
+    if (iso(mondayOf(mon)) < iso(mondayOf(new Date()))) return; // keine vergangenen Wochen
     cur().start = iso(mondayOf(mon)); save();
     renderWeekPick();
     $('wTrack2').innerHTML = trackingHtml();
@@ -442,6 +455,7 @@
     const start = mondayIso(cur().start);
     const thisMon = iso(mondayOf(new Date()));
     $('wPickBtn').innerHTML = `<b>${weekLabel(start).replace(' · ', '</b> · ')}${start === thisMon ? ' <span class="wp-tag">diese Woche</span>' : start === iso(shiftDays(thisMon, 7)) ? ' <span class="wp-tag">nächste Woche</span>' : ''}`;
+    $('wPrev').disabled = start <= thisMon;
     if (!$('wPop').hidden) renderWeekPop();
   }
   function renderWeekPop() {
@@ -452,10 +466,10 @@
     for (let d = mondayOf(pickMonth); d <= last; d.setDate(d.getDate() + 7)) {
       const mon = iso(d), days = [];
       for (let k = 0; k < 7; k++) { const x = new Date(d); x.setDate(x.getDate() + k); days.push(x); }
-      rows += `<button type="button" class="wp-row${mon === start ? ' sel' : ''}${mon === thisMon ? ' now' : ''}" data-mon="${mon}" aria-pressed="${mon === start}" aria-label="${weekLabel(mon)}">` +
+      rows += `<button type="button" class="wp-row${mon === start ? ' sel' : ''}${mon === thisMon ? ' now' : ''}"${mon < thisMon ? ' disabled' : ''} data-mon="${mon}" aria-pressed="${mon === start}" aria-label="${weekLabel(mon)}">` +
         `<span class="wp-kw">${isoWeek(d)}</span>` + days.map(x => `<span class="${x.getMonth() === m ? '' : 'out'}">${x.getDate()}</span>`).join('') + '</button>';
     }
-    $('wPop').innerHTML = `<div class="wp-head"><button type="button" class="wp-nav" data-mm="-1" aria-label="Vorheriger Monat">‹</button>
+    $('wPop').innerHTML = `<div class="wp-head"><button type="button" class="wp-nav" data-mm="-1"${y * 12 + m <= new Date().getFullYear() * 12 + new Date().getMonth() ? ' disabled' : ''} aria-label="Vorheriger Monat">‹</button>
         <b>${MONTHS[m]} ${y}</b><button type="button" class="wp-nav" data-mm="1" aria-label="Nächster Monat">›</button></div>
       <div class="wp-row wp-dow" aria-hidden="true"><span class="wp-kw">KW</span><span>Mo</span><span>Di</span><span>Mi</span><span>Do</span><span>Fr</span><span>Sa</span><span>So</span></div>
       ${rows}
