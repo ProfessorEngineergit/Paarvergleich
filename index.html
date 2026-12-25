@@ -36,6 +36,7 @@
       <li data-step="3">Vergleiche</li>
       <li data-step="4">Ergebnis</li>
       <li data-step="5" hidden>Projektstand</li>
+      <li data-step="6" hidden>Verlauf</li>
     </ol>
     <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
   </div>
@@ -132,6 +133,7 @@
   <!-- ===== Wochenplanung ===== -->
   <!-- W2: Projekte erfassen -->
   <section id="wstep2" class="card step" hidden>
+    <div class="wnote" hidden></div>
     <h2>Aktuelle Wochenplanung <span class="h-sub">(berufliche und private Projekte)</span></h2>
     <p class="muted">Projekte sind alles, was länger als eine halbe Stunde dauert und selbst disponiert wird.</p>
     <div class="wtop">
@@ -151,6 +153,9 @@
 
     <h3>Wertbereiche</h3>
     <div id="wValues" class="wvalues"></div>
+
+    <h3>Für diese Woche bereits geplante Projekte</h3>
+    <div id="wAhead"></div>
 
     <h3>Nicht erledigte Projekte der letzten Woche</h3>
     <div id="wCarried"></div>
@@ -183,6 +188,7 @@
 
   <!-- W3: Vergleiche -->
   <section id="wstep3" class="card step" hidden>
+    <div class="wnote" hidden></div>
     <div class="progress"><div id="wProgBar"></div></div>
     <p class="muted small" id="wProgText"></p>
     <div id="wQuestion"></div>
@@ -194,10 +200,11 @@
 
   <!-- W4: Ergebnis -->
   <section id="wstep4" class="step" hidden>
+    <div class="wnote" hidden></div>
     <div class="card">
       <div class="result-head">
         <div>
-          <h2>Aktuelle Wochenplanung <span class="h-sub">(berufliche und private Projekte)</span></h2>
+          <h2 id="wResTitle">Aktuelle Wochenplanung <span class="h-sub">(berufliche und private Projekte)</span></h2>
           <p class="muted small" id="wResSub"></p>
         </div>
         <div class="btns">
@@ -237,10 +244,11 @@
 
   <!-- W5: Projektstand während der Woche -->
   <section id="wstep5" class="step" hidden>
+    <div class="wnote" hidden></div>
     <div class="card">
       <div class="result-head">
         <div>
-          <h2>Aktueller Projektstand</h2>
+          <h2 id="wStTitle">Aktueller Projektstand</h2>
           <p class="muted small" id="wStSub"></p>
         </div>
         <div class="btns">
@@ -259,11 +267,30 @@
       <h3>Tracking-Liste der letzten vier Wochen</h3>
       <div id="wTrack"></div>
     </div>
-    <div class="card">
-      <h3>Woche abschließen</h3>
-      <p class="muted small">Noch offene und verschobene Projekte erscheinen bei der nächsten Wochenplanung unter den nicht erledigten Projekten; ihre Verschiebungen zählen dabei um eins hoch.</p>
-      <button class="primary go" id="wNewWeek">Neue Woche planen</button>
+    <div class="card" id="wCloseCard">
+      <h3 id="wCloseTitle">Woche abschließen</h3>
+      <p class="muted small" id="wCloseText"></p>
+      <div class="ac-row">
+        <button class="primary go" id="wNewWeek">Woche abschließen</button>
+        <button class="dl" id="wPdf2" hidden>Als PDF zeigen</button>
+      </div>
     </div>
+  </section>
+
+  <!-- W6: Verlauf (abgeschlossene Wochen) -->
+  <section id="wstep6" class="step" hidden>
+    <div class="wnote" hidden></div>
+    <div class="card">
+      <div class="result-head">
+        <div>
+          <h2>Verlauf</h2>
+          <p class="muted small">Abgeschlossene Wochen bleiben gespeichert. Sie lassen sich ansehen, weiter bearbeiten und als PDF zeigen.</p>
+        </div>
+        <div class="btns"><button class="primary go" data-hist="live">Zur aktuellen Woche</button></div>
+      </div>
+      <div id="wHistNote"></div>
+    </div>
+    <div class="card"><div id="wHistList"></div></div>
   </section>
 
   <footer class="foot">
@@ -274,6 +301,15 @@
     <span class="legal"><a href="impressum.html">Impressum</a> · <a href="datenschutz.html">Datenschutz</a></span>
   </footer>
 </main>
+
+<!-- Erinnerung: Woche abschließen (week.js) -->
+<dialog id="closeDlg" class="acct" aria-labelledby="cdTitle">
+  <div class="acct-head">
+    <h2 id="cdTitle">Woche abschließen</h2>
+    <button type="button" class="acct-x" id="cdX" aria-label="Schließen">×</button>
+  </div>
+  <div id="cdBody"></div>
+</dialog>
 
 <!-- Konto, Synchronisierung und Kurse (sync.js) -->
 <dialog id="acct" class="acct" aria-labelledby="acctTitle">

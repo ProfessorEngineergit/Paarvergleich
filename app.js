@@ -22,11 +22,11 @@
   function sanitize(o) {
     const s = fresh();
     if (!o || typeof o !== 'object') return s;
-    s.step = [1, 2, 3, 4, 5].includes(o.step) ? o.step : 1;
+    s.step = [1, 2, 3, 4, 5, 6].includes(o.step) ? o.step : 1;
     s.mode = ['single', 'group', 'week'].includes(o.mode) ? o.mode : null;
     // base = zuletzt gewählter Modus für den Paarvergleich (Einzelperson/Gruppe); die Wochenplanung hat eigene Daten.
     s.base = o.base === 'single' || o.base === 'group' ? o.base : (s.mode === 'week' ? null : s.mode);
-    if (s.step === 5 && s.mode !== 'week') s.step = 4;
+    if (s.step >= 5 && s.mode !== 'week') s.step = 4;
     s.groupSize = Math.max(2, Math.min(500, parseInt(o.groupSize, 10) || 5));
     s.fast = !!o.fast;
     // Ältere Sitzungen ohne Stufen bleiben unverändert, sofern schon Antworten vorliegen.
@@ -92,7 +92,7 @@
 
   function go(step) { S.step = step; save(); render(); window.scrollTo(0, 0); }
 
-  const STEP_NAMES = { std: ['Modus', 'Items', 'Vergleiche', 'Ergebnis'], week: ['Modus', 'Projekte', 'Vergleiche', 'Ergebnis', 'Projektstand'] };
+  const STEP_NAMES = { std: ['Modus', 'Items', 'Vergleiche', 'Ergebnis'], week: ['Modus', 'Projekte', 'Vergleiche', 'Ergebnis', 'Projektstand', 'Verlauf'] };
   function render() {
     const wk = S.mode === 'week';
     const sid = (wk && S.step > 1 ? 'wstep' : 'step') + S.step;
@@ -413,7 +413,7 @@
     makePdf(analysis());
   });
 
-  function pdfText(s) { return String(s).replace(/…/g, '...').replace(/[−–—]/g, '-').replace(/[^\x20-\x7E\xA0-\xFF€]/g, '?'); }
+  function pdfText(s) { return String(s).replace(/…/g, '...').replace(/[−–—]/g, '-').replace(/[„“”]/g, '"').replace(/[‚‘’]/g, "'").replace(/[^\x20-\x7E\xA0-\xFF€]/g, '?'); }
 
   // Neues PDF-Dokument im Layout der App. header(sub, info, foot) beginnt eine neue Seite.
   function pdfNew(title) {
@@ -623,6 +623,8 @@
 
   window.PVApp = {
     go, step: () => S.step, mode: () => S.mode,
+    // Wochenplanung öffnen (z. B. aus der Erinnerung), auch wenn gerade ein anderer Modus aktiv ist
+    showWeek(step) { S.mode = 'week'; go(step); },
     esc, fmt, sgn, rankHtml, legendHtml, matrixHtml, scaleSvg, scaleNote,
     pdfNew, pdfAnalysisPages, pdfText, fileSlug,
     // Für die Synchronisierung mit dem Konto
