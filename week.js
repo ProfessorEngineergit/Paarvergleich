@@ -232,6 +232,7 @@
   const todayIso = () => iso(new Date());
   const kwOf = w => isoWeek(parseIso(mondayIso(w.start)));
   const isOver = w => todayIso() >= iso(shiftDays(mondayIso(w.start), 7)); // ab Montag der Folgewoche
+  const notBegun = w => mondayIso(w.start) > thisMonday();
   const overdueWeek = () => (W.cur && W.cur.projects.length && isOver(W.cur)) ? W.cur : null;
   const dtx = s => new Date(s).toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' });
   // Eine leere, längst vergangene Woche ist nichts zum Abschließen: beim nächsten Planen neu beginnen.
@@ -564,7 +565,12 @@
   function setStart(mon) {
     const key = iso(mondayOf(mon)), base = openWeek();
     if (key < thisMonday() && key !== wk(base)) return; // keine vergangenen Wochen
-    if (W.weeks.some(w => wk(w) === key)) { alert(`KW ${isoWeek(parseIso(key))} ist bereits abgeschlossen. Sie finden sie im Verlauf.`); return; }
+    const shut = W.weeks.find(w => wk(w) === key);
+    if (shut && !isOver(shut)) {
+      if (confirm(`KW ${isoWeek(parseIso(key))} wurde bereits abgeschlossen, ist aber noch nicht vorbei.\n\nWoche wieder öffnen und weiter planen? Übernommene Projekte kommen dabei zurück.`)) { reopenWeek(shut); App().go(2); }
+      return;
+    }
+    if (shut) { alert(`KW ${isoWeek(parseIso(key))} ist bereits abgeschlossen. Sie finden sie im Verlauf.`); return; }
     W.sel = key === wk(base) ? null : key;
     editId = null; prunePlan(); cur(); save();
     $('aErr').textContent = '';
@@ -859,9 +865,12 @@
     $('wStDone').innerHTML = parked;
     $('wTrack').innerHTML = trackingHtml();
     // Abschluss
-    const later = !v && c !== W.cur;
+    const early = !v && c === W.cur && notBegun(c); // eine Woche, die noch nicht begonnen hat, ist nicht abschließbar
+    const later = early || (!v && c !== W.cur);
     $('wCloseTitle').textContent = v ? 'Abgeschlossene Woche' : later ? 'Im Voraus geplante Woche' : 'Woche abschließen';
-    $('wCloseText').textContent = later
+    $('wCloseText').textContent = early
+      ? `Diese Woche beginnt erst am ${dm(parseIso(mondayIso(c.start)))} und lässt sich ab dann abschließen.`
+      : later
       ? 'Abschließen lässt sich diese Woche, sobald die Wochen davor abgeschlossen sind.'
       : v
       ? `Abgeschlossen am ${c.closedAt ? dtx(c.closedAt) : '–'}. Änderungen werden direkt gespeichert. Die Woche lässt sich jederzeit weiter bearbeiten oder als PDF zeigen.`
@@ -874,7 +883,7 @@
   let justClosed = null; // closedAt der gerade abgeschlossenen Woche (für den Hinweis im Verlauf)
   $('wNewWeek').addEventListener('click', () => {
     const c = W.cur;
-    if (!c || viewing || cur() !== c) return;
+    if (!c || viewing || cur() !== c || notBegun(c)) return;
     const carry = c.projects.filter(p => p.status === 'open' || p.status === 'moved').length;
     if (!confirm(`${weekLabel(c.start)} abschließen?\n\n${isOver(c) ? '' : 'Die Woche ist noch nicht vorbei. '}Sie wird im Verlauf gespeichert und lässt sich danach weiter bearbeiten. ${carry} offene bzw. verschobene Projekte werden in die nächste Woche übernommen.`)) return;
     const snap = closeWeek();
@@ -899,6 +908,35 @@
     W.cur = null; W.sel = null; W.snooze = null; viewing = null; editId = null;
     save();
     return snap;
+  }
+
+  // Zu früh abgeschlossen: Woche aus dem Verlauf zurückholen. Gegenstück zu closeWeek().
+  function reopenWeek(w) {
+    W.weeks = W.weeks.filter(x => x !== w);
+    delete w.closedAt;
+    const later = [W.cur, ...W.plan].filter(x => x && wk(x) > wk(w));
+    w.projects.filter(p => p.status === 'moved').forEach(p => {
+      const host = later.find(x => x.projects.some(q => q.id === p.id));
+      const copy = W.backlog.find(q => q.id === p.id) || (host && host.projects.find(q => q.id === p.id));
+      // In der späteren Woche schon bearbeitet (z. B. erledigt): dort lassen.
+      if (!copy || (host && copy.status !== 'open')) return;
+      W.backlog = W.backlog.filter(q => q !== copy);
+      if (host) host.projects = host.projects.filter(q => q !== copy);
+      Object.assign(p, base(copy), { shifts: p.shifts }); // Änderungen an der Kopie behalten
+      if (p.keep) p.status = 'open'; // sonst war es schon vor dem Abschluss aussortiert
+    });
+    const old = W.cur;
+    if (old && wk(old) < wk(w)) W.plan.push(w);
+    else {
+      W.cur = w;
+      if (old && (old.projects.length || old.hours != null)) {
+        old.projects.forEach(p => { if (!p.carried) p.ahead = true; });
+        W.plan.push(old);
+      }
+    }
+    W.sel = W.cur === w ? null : wk(w);
+    viewing = null; justClosed = null; editId = null;
+    save();
   }
 
   // ---------- Aktionen an Projektzeilen ----------
@@ -1092,7 +1130,7 @@
 
   // ---------- Hinweisleiste (Woche vorbei / abgeschlossene Woche) ----------
   function noteHtml() {
-    if (viewing) return `<span><b>KW ${kwOf(viewing)}</b> ist abgeschlossen und lässt sich weiter bearbeiten. Änderungen werden direkt gespeichert.</span><button type="button" class="mini" data-wnote="live">Zur aktuellen Woche</button>`;
+    if (viewing) return `<span><b>KW ${kwOf(viewing)}</b> ist abgeschlossen und lässt sich weiter bearbeiten. Änderungen werden direkt gespeichert.</span>${isOver(viewing) ? '' : '<button type="button" class="mini" data-wnote="reopen">Woche wieder öffnen</button>'}<button type="button" class="mini" data-wnote="live">Zur aktuellen Woche</button>`;
     const o = overdueWeek();
     if (o) return `<span><b>KW ${kwOf(o)}</b> ist vorbei. Bitte schließen Sie die Woche ab, damit sie im Verlauf gespeichert wird.</span><button type="button" class="mini primary go" data-wnote="close">Woche abschließen</button>`;
     const sel = W.sel && findOpen(W.sel);
@@ -1106,6 +1144,7 @@
   document.addEventListener('click', e => {
     const b = e.target.closest('[data-wnote]');
     if (!b) return;
+    if (b.dataset.wnote === 'reopen') { if (viewing) { reopenWeek(viewing); App().go(2); } return; }
     W.sel = null;
     if (b.dataset.wnote === 'live') {
       viewing = null;
