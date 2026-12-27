@@ -50,7 +50,7 @@ Antworten lassen sich zurücknehmen. Der Stand wird lokal im Browser gespeichert
 - `sw.js`, `manifest.webmanifest`, `icons/`: installierbare App und Offline-Modus
 - `impressum.html`, `datenschutz.html`: Rechtstexte
 - `supabase/`: Datenbankschema und Einrichtung
-- `tests/`: Regressionstests im Browser (`node tests/week.test.js`, benötigt Playwright); laufen bei jedem Pull Request
+- `tests/`: Regressionstests im Browser (`node tests/week.test.js`, `node tests/random.test.js`, benötigt Playwright); laufen bei jedem Pull Request
 - `engine.js`: Rechenkern (Ableitung, Fragestrategie, Rangliste, Abstandsskala)
 
 Branding: Look an [tillnovotny.de](https://tillnovotny.de) angelehnt (Schrift Korpus Grotesk, helles Grau, schwarze Pillen-Buttons, Blau `#5a80ef` als Akzent). Darüber ein Glas-Design: halbtransparente Karten mit Hintergrund-Unschärfe und feiner, leicht transparenter grauer Glaskante mit Lichtkante oben, ein weicher pinker Lichtpunkt (`#e94673`), der je Schritt fließend an eine andere Stelle wandert, sowie kleine Animationen (Pfeile, Einblenden, Matrix). Bei „Bewegung reduzieren“ im System entfallen die Animationen, Links im Seitenkopf, Footer und PDF. Die Schrift wird direkt von tillnovotny.de geladen. Browser erlauben das nur, wenn die Seite auf tillnovotny.de liegt oder der Server `Access-Control-Allow-Origin` sendet; sonst greift die Ersatzschrift (Helvetica/Arial). Schriftdateien sind bewusst nicht im Repo, da die Lizenz nicht geklärt ist.
