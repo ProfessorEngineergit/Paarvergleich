@@ -54,7 +54,12 @@
   const openSecs = new Set(); // aufgeklappte Bereiche im Konto-Dialog
 
   const meta = (() => { try { return JSON.parse(localStorage.getItem(META_KEY)) || {}; } catch (e) { return {}; } })();
+  // Ältere Programmversionen konnten beim Laden neue Felder (Verlauf, Vorausplanung) verwerfen.
+  // Nach dem Umstieg deshalb einmal den vollständigen Stand aus dem Konto holen.
+  const SCHEMA = 6;
   const saveMeta = () => { try { localStorage.setItem(META_KEY, JSON.stringify(meta)); } catch (e) { /* ohne Speicher */ } };
+
+  if (meta.schema !== SCHEMA) { meta.schema = SCHEMA; if (!meta.dirty) delete meta.remoteAt; saveMeta(); }
 
   const snapshot = () => ({ v: 1, app: window.PVApp.getState(), week: window.PVWeek.data() });
   const localEmpty = () => window.PVApp.isEmpty() && window.PVWeek.isEmpty();
@@ -113,7 +118,16 @@
     meta.uid = user.id; meta.dirty = false; meta.remoteAt = row.updated_at; saveMeta();
     lastSaved = new Date(row.updated_at); setStatus('saved');
   }
-  const sameData = d => { try { return JSON.stringify({ app: d.app, week: d.week }) === JSON.stringify({ app: snapshot().app, week: snapshot().week }); } catch (e) { return false; } };
+  // Inhalte vergleichen: Die Datenbank (jsonb) sortiert Schlüssel um, daher unabhängig von der Reihenfolge.
+  // Welcher Schritt oder welche Woche gerade offen ist, zählt nicht als Unterschied.
+  const VIEW_KEYS = ['step', 'sel', 'snooze'];
+  const canon = v => Array.isArray(v) ? v.map(canon) : v && typeof v === 'object'
+    ? Object.fromEntries(Object.keys(v).sort().map(k => [k, canon(v[k])])) : v;
+  const content = d => {
+    const drop = o => Object.fromEntries(Object.entries(o || {}).filter(([k]) => !VIEW_KEYS.includes(k)));
+    return JSON.stringify(canon({ app: drop(d.app), week: drop(d.week) }));
+  };
+  const sameData = d => { try { return content(d) === content(snapshot()); } catch (e) { return false; } };
   function failed(error) {
     const off = !navigator.onLine || /fetch|network/i.test(error && error.message || '');
     setStatus(off ? 'offline' : 'error');
