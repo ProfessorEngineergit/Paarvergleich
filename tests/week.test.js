@@ -18,17 +18,28 @@ let h=await L.launch(MON,8102);await h.seed(seed(AB(),{plan:[L.wk('2026-12-28',[
 await h.p.waitForTimeout(900);await h.p.click('[data-cd=go]');await h.p.click('#wNewWeek');await h.p.evaluate(()=>PVApp.go(2));q=await h.st();ok('Montag: Abschluss, Uebernahme + Vorausplanung',q.cur==='2026-12-28: A/open, B/open, N53/open'&&q.weeks.length===1,q);await h.b.close();
 // Zukunftswoche nicht abschliessbar
 h=await L.launch(SUN,8102);await h.seed(seed(L.wk('2026-12-28',[L.proj('a','A')])));await h.p.evaluate(()=>PVApp.go(5));ok('Zukunftswoche: kein Abschluss-Button',!(await h.p.isVisible('#wNewWeek')),await h.p.textContent('#wCloseText'));await h.b.close();
+// „Zur laufenden Woche“ = heutige Kalenderwoche, egal welcher Tag und welche Planung gespeichert ist
+await Promise.all(['2026-12-23','2026-12-25','2026-12-27','2026-12-28'].map(async d=>{const mo=d<'2026-12-28';
+ const alt=L.wk('2026-12-21',[L.proj('b','B',{status:'done'})]),zu={...alt,closedAt:'2026-12-25T10:00:00Z'};
+ for(const [k,W] of [['leer',seed(null)],['KW52',seed(AB())],['KW53',seed(L.wk('2026-12-28',[L.proj('a','A')]))],['KW52 zu',seed(L.wk('2026-12-28',[L.proj('a','A')]),{weeks:[zu]})]]){
+  const h=await L.launch(d+'T14:00:00+01:00',8102);await h.seed(W);await h.p.evaluate(d=>{PVWeek.data().snooze=d;const c=document.getElementById('closeDlg');if(c.open)c.close();},d);
+  await h.p.click('#wNext');await h.p.click('#wNext');await h.p.evaluate(()=>PVApp.go(6));const l=await h.p.textContent('#wHistLive');await h.p.click('#wHistLive');
+  const soll=!mo||k==='KW52 zu'?'KW 53':'KW 52',q=await h.st();ok(d+' '+k+': laufende Woche = '+soll,q.angezeigt.startsWith(soll)&&l.includes(soll),{l,q});await h.b.close();}}));
 // Betroffene Daten: KW53 zu frueh zu, Kopien in KW1
 const shut=()=>({...L.wk('2026-12-28',[L.proj('a','A',{status:'moved',keep:true}),L.proj('b','B',{status:'done',keep:true}),L.proj('x','X',{status:'moved'})]),closedAt:'2026-12-27T13:00:00Z'});
 h=await L.launch(SUN,8102);await h.seed(seed(L.wk('2027-01-04',[L.proj('a','A neu',{shifts:1,carried:true}),L.proj('x','X',{shifts:1,carried:true}),L.proj('j','Jan')]),{weeks:[shut()]}));
 await h.p.click('#wPickBtn');await h.p.click('[data-quick="7"]');q=await h.st();ok('KW53 wieder geoeffnet, Januar bleibt',q.cur==='2026-12-28: A neu/open, B/done, X/moved'&&q.plan[0]==='2027-01-04: Jan/open'&&!q.weeks.length&&/53/.test(q.angezeigt),{q,d:h.dlg});
 await h.add('N');await h.p.reload();q=await h.st();ok('danach Projekt in KW53 moeglich',/N\/open/.test(q.cur),q);ok('keine Fehler',!h.errs.length,h.errs);await h.b.close();
+// Kopien, die in der Folgewoche schon bearbeitet wurden, duerfen beim Wiederoeffnen nicht doppelt sein
+h=await L.launch(SUN,8102);const mv=i=>L.proj(i,i,{status:'moved',keep:true}),cp=(i,s)=>L.proj(i,i,{status:s,carried:true,shifts:1});
+await h.seed(seed(L.wk('2027-01-04',[cp('o','open'),cp('m','moved'),cp('s','dropped'),cp('e','done')]),{weeks:[{...L.wk('2026-12-28',['o','m','s','e'].map(mv)),closedAt:'2026-12-27T13:00:00Z'}]}));
+await h.p.click('#wPrev');q=await h.st();ok('Wiederoeffnen ohne doppelte Projekte',q.cur==='2026-12-28: o/open, m/moved, s/dropped'&&q.plan.join()==='2027-01-04: e/done',q);await h.b.close();
 // Heute (So) abgeschlossen, dann wieder oeffnen (Rundreise) auch ueber Verlauf
 h=await L.launch(SUN,8102);await h.seed(seed(AB()));await h.p.evaluate(()=>PVApp.go(5));await h.p.click('#wNewWeek');await h.p.click('[data-hist=view]');await h.p.click('#wstep4 [data-wnote=reopen]');q=await h.st();ok('Verlauf: abschliessen und wieder oeffnen verlustfrei',q.cur==='2026-12-21: A/open, B/open'&&!q.weeks.length&&!q.backlog.length&&!q.plan.length,q);ok('keine Fehler',!h.errs.length,h.errs);await h.b.close();
 // Umstieg v4/v5 -> neu mit Service Worker
 for(const v of ['v4','v5']){st.dir=path.join(TMP,v);h=await L.launch(null,8102,'allow');await h.p.goto(h.url);await h.p.waitForTimeout(1500);await h.p.reload();await h.p.waitForTimeout(500);
  st.dir=N;await h.p.reload();await h.p.waitForTimeout(3500);const c=await h.p.evaluate(async()=>[await caches.keys(),(await(await fetch('week.js')).text()).includes('reopenWeek'),PVWeek.setData.toString().length,performance.getEntriesByType('navigation')[0].type, JSON.parse(localStorage.getItem('prio-sync-v1')||'{}').schema]);
- ok(v+' -> neu ohne Zutun im selben Besuch',c[0].join()==='prio-v6'&&c[1]&&c[4]===6,c);
+ ok(v+' -> neu ohne Zutun im selben Besuch',c[0].join()==='prio-v7'&&c[1]&&c[4]===6,c);
  await h.c.setOffline(true);await new Promise(r=>s.close(r)&&s.closeAllConnections());await h.p.reload();ok(v+': danach offline startbar',await h.p.isVisible('#steps'));await h.b.close();await new Promise(r=>s.listen(8102,r));}
 // Ab-/Anmelden mit nachgebautem Supabase; jsonb sortiert Schluessel um
 h=await L.launch(SUN,8102);await h.p.addInitScript(()=>{const sort=v=>Array.isArray(v)?v.map(sort):v&&typeof v==='object'?Object.fromEntries(Object.keys(v).sort((a,b)=>a.length-b.length||(a<b?-1:1)).map(k=>[k,sort(v[k])])):v;

@@ -206,6 +206,20 @@
     if (!w) { w = blankWeek(W.sel); W.plan.push(w); }
     return w;
   }
+  // „Laufende Woche“ heißt für die Person immer: die heutige Kalenderwoche. W.cur kann davon abweichen
+  // (z. B. freitags schon die kommende Woche). Nur wenn die heutige Woche abgeschlossen ist, führt der
+  // Weg zur nächsten offenen Woche; dann sagt das auch die Beschriftung.
+  const liveClosed = () => W.weeks.some(w => wk(w) === thisMonday());
+  const liveLabel = () => {
+    if (!liveClosed()) return `Zur laufenden Woche (KW ${isoWeek(mondayOf(new Date()))})`;
+    return W.cur ? `Zur nächsten offenen Woche (KW ${kwOf(W.cur)})` : 'Zur nächsten offenen Woche';
+  };
+  function goLive() {
+    viewing = null; editId = null;
+    const base = openWeek(), key = thisMonday();
+    W.sel = liveClosed() || wk(base) === key ? null : key;
+    prunePlan();
+  }
   // Wird in eine Woche vor der laufenden etwas eingetragen, ist sie ab dann die laufende.
   function makeActive(w) {
     const old = W.cur;
@@ -918,12 +932,19 @@
     w.projects.filter(p => p.status === 'moved').forEach(p => {
       const host = later.find(x => x.projects.some(q => q.id === p.id));
       const copy = W.backlog.find(q => q.id === p.id) || (host && host.projects.find(q => q.id === p.id));
-      // In der späteren Woche schon bearbeitet (z. B. erledigt): dort lassen.
-      if (!copy || (host && copy.status !== 'open')) return;
+      // In einer späteren Woche schon erledigt oder dort abgeschlossen: Das Projekt lebt dort weiter,
+      // hier entfällt es. Sonst gäbe es zwei Kopien.
+      if ((copy && (copy.status === 'done' || copy.status === 'more')) ||
+        (!copy && W.weeks.some(x => wk(x) > wk(w) && x.projects.some(q => q.id === p.id)))) {
+        w.projects = w.projects.filter(q => q !== p);
+        return;
+      }
+      if (!copy) return;
       W.backlog = W.backlog.filter(q => q !== copy);
       if (host) host.projects = host.projects.filter(q => q !== copy);
       Object.assign(p, base(copy), { shifts: p.shifts }); // Änderungen an der Kopie behalten
-      if (p.keep) p.status = 'open'; // sonst war es schon vor dem Abschluss aussortiert
+      if (copy.status === 'dropped') p.status = 'dropped';
+      else if (copy.status !== 'moved' && p.keep) p.status = 'open'; // ohne keep schon vor dem Abschluss aussortiert
     });
     const old = W.cur;
     if (old && wk(old) < wk(w)) W.plan.push(w);
@@ -1130,11 +1151,11 @@
 
   // ---------- Hinweisleiste (Woche vorbei / abgeschlossene Woche) ----------
   function noteHtml() {
-    if (viewing) return `<span><b>KW ${kwOf(viewing)}</b> ist abgeschlossen und lässt sich weiter bearbeiten. Änderungen werden direkt gespeichert.</span>${isOver(viewing) ? '' : '<button type="button" class="mini" data-wnote="reopen">Woche wieder öffnen</button>'}<button type="button" class="mini" data-wnote="live">Zur aktuellen Woche</button>`;
+    if (viewing) return `<span><b>KW ${kwOf(viewing)}</b> ist abgeschlossen und lässt sich weiter bearbeiten. Änderungen werden direkt gespeichert.</span>${isOver(viewing) ? '' : '<button type="button" class="mini" data-wnote="reopen">Woche wieder öffnen</button>'}<button type="button" class="mini" data-wnote="live">${liveLabel()}</button>`;
     const o = overdueWeek();
     if (o) return `<span><b>KW ${kwOf(o)}</b> ist vorbei. Bitte schließen Sie die Woche ab, damit sie im Verlauf gespeichert wird.</span><button type="button" class="mini primary go" data-wnote="close">Woche abschließen</button>`;
-    const sel = W.sel && findOpen(W.sel);
-    if (sel && W.cur && sel !== W.cur && wk(sel) > wk(W.cur)) return `<span>Sie planen <b>KW ${kwOf(sel)}</b> im Voraus.</span><button type="button" class="mini" data-wnote="live">Zur laufenden Woche</button>`;
+    const c = peek();
+    if (c && notBegun(c)) return `<span>Sie planen <b>KW ${kwOf(c)}</b> im Voraus.</span>${liveClosed() && c === W.cur ? '' : `<button type="button" class="mini" data-wnote="live">${liveLabel()}</button>`}`;
     return '';
   }
   function updateNotices() {
@@ -1145,13 +1166,12 @@
     const b = e.target.closest('[data-wnote]');
     if (!b) return;
     if (b.dataset.wnote === 'reopen') { if (viewing) { reopenWeek(viewing); App().go(2); } return; }
-    W.sel = null;
     if (b.dataset.wnote === 'live') {
-      viewing = null;
+      goLive();
       const st = App().step();
       App().go(st === 4 || st === 5 ? st : 2);
     } else {
-      viewing = null; App().go(5);
+      viewing = null; W.sel = null; App().go(5);
       setTimeout(() => { const el = $('wCloseCard'); if (el && el.scrollIntoView) el.scrollIntoView({ behavior: 'smooth', block: 'center' }); }, 80);
     }
   });
@@ -1169,18 +1189,19 @@
     if (jw) {
       note = `<div class="status ok">KW ${kwOf(jw)} ist abgeschlossen und im Verlauf gespeichert. Noch offene Projekte erscheinen in der nächsten Wochenplanung unter den nicht erledigten Projekten.</div>
         <p class="ac-row"><button type="button" class="mini dl" data-hist="pdf" data-key="${esc(jw.closedAt)}">Als PDF zeigen</button>
-        <button type="button" class="mini primary go" data-hist="live">Neue Woche planen</button></p>`;
+        <button type="button" class="mini primary go" data-hist="open">Neue Woche planen</button></p>`;
     }
     $('wHistNote').innerHTML = note;
+    $('wHistLive').textContent = liveLabel();
     let html = '';
     const live = W.cur && W.cur.projects.length ? W.cur : null;
     if (live) {
       const st = weekStats(live), over = isOver(live);
       html += `<div class="hweek live">
         <div class="hw-main"><div class="hw-title"><b>KW ${kwOf(live)}</b> <span class="muted">· ${weekLabel(live.start).split(' · ')[1]}</span>
-          <span class="ptag${over ? ' warn' : ''}">${over ? 'vorbei – noch nicht abgeschlossen' : 'aktuelle Woche'}</span></div>
+          <span class="ptag${over ? ' warn' : ''}">${over ? 'vorbei – noch nicht abgeschlossen' : notBegun(live) ? 'im Voraus geplant' : 'aktuelle Woche'}</span></div>
           <div class="muted small">${st.count} Projekte · ${st.done + st.more} erledigt · ${st.open} offen · ${st.moved} verschoben</div></div>
-        <div class="pacts"><button type="button" class="mini${over ? ' primary go' : ''}" data-hist="${over ? 'close' : 'live'}">${over ? 'Woche abschließen' : 'Öffnen'}</button></div></div>`;
+        <div class="pacts"><button type="button" class="mini${over ? ' primary go' : ''}" data-hist="${over ? 'close' : 'open'}">${over ? 'Woche abschließen' : 'Öffnen'}</button></div></div>`;
     }
     html += W.weeks.map(w => {
       const st = weekStats(w), on = viewing === w;
@@ -1205,7 +1226,8 @@
     if (a === 'view' && w) { viewing = w; justClosed = null; App().go(4); }
     else if (a === 'status' && w) { viewing = w; justClosed = null; App().go(5); }
     else if (a === 'pdf' && w) pdfFor(w);
-    else if (a === 'live') { viewing = null; justClosed = null; W.sel = null; App().go(2); }
+    else if (a === 'live') { justClosed = null; goLive(); App().go(2); }
+    else if (a === 'open') { viewing = null; justClosed = null; W.sel = null; App().go(2); }
     else if (a === 'close') { viewing = null; W.sel = null; App().go(5); }
   });
 
