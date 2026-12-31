@@ -43,8 +43,9 @@
       hint: 'Relativer Schaden, wenn es nicht in dieser Woche geschieht.',
       g: { 3: 'viel dringender', 2: 'dringender', 1: 'etwas dringender' } },
   };
-  const STATUS = ['open', 'done', 'more', 'moved', 'dropped'];
-  const STLABEL = { open: 'offen', done: 'erledigt wie geplant', more: 'erledigt mit mehr Zeit', moved: 'verschoben', dropped: 'gestrichen' };
+  // wait: aus der letzten Woche übrig, aber (noch) nicht in diese Woche übernommen; zählt nirgends mit.
+  const STATUS = ['open', 'done', 'more', 'moved', 'dropped', 'wait'];
+  const STLABEL = { open: 'offen', done: 'erledigt wie geplant', more: 'erledigt mit mehr Zeit', moved: 'verschoben', dropped: 'gestrichen', wait: 'nicht übernommen' };
   const ACT_ST = { done: 'done', more: 'more', move: 'moved', drop: 'dropped' };
   // Wertbereiche, auf die Projekte einzahlen. Ihre Gewichtung entsteht aus einem eigenen,
   // abgestuften Paarvergleich und bleibt über die Wochen gespeichert.
@@ -116,14 +117,18 @@
   function cleanWeek(c, closed) {
     if (!c || typeof c !== 'object') return null;
     if (closed && !isIsoDate(c.start)) return null;
+    const imp = cleanAnswers(c.imp), urg = cleanAnswers(c.urg), compared = new Set(urg.flatMap(a => [a.a, a.b]));
+    // Ältere Stände: Übriggebliebenes zählte ungefragt mit. Es bleibt nur, wo die Planung schon im
+    // zweiten Durchlauf war; sonst gilt es als nicht übernommen.
+    const status = p => !STATUS.includes(p.status) ? 'open' : !closed && p.status === 'open' && p.carried && !p.taken && !compared.has(p.id) ? 'wait' : p.status;
     return {
       start: isIsoDate(c.start) ? c.start : defaultStart(),
       hours: isFinite(Number(c.hours)) && c.hours !== null && c.hours !== '' ? Math.max(0, Math.round(Number(c.hours) * 10) / 10) : null,
       projects: (Array.isArray(c.projects) ? c.projects : []).map(p => {
         const q = cleanProject(p);
-        return q && { ...q, ahead: !!p.ahead, carried: !!p.carried, keep: !!p.keep, status: STATUS.includes(p.status) ? p.status : 'open' };
+        return q && { ...q, ahead: !!p.ahead, carried: !!p.carried, taken: !!p.taken, keep: !!p.keep, status: status(p) };
       }).filter(Boolean),
-      imp: cleanAnswers(c.imp), urg: cleanAnswers(c.urg),
+      imp, urg,
       log: Array.isArray(c.log) ? c.log.filter(d => d === 'imp' || d === 'urg') : [],
       ...(closed ? { closedAt: typeof c.closedAt === 'string' && !isNaN(Date.parse(c.closedAt)) ? c.closedAt : new Date().toISOString() } : {}),
     };
@@ -183,17 +188,18 @@
     if (last && st <= last) st = iso(shiftDays(last, 7));
     return st;
   }
+  const waiting = b => ({ ...base(b), shifts: b.shifts, carried: true, keep: false, status: 'wait' });
   function openWeek() {
     dropStaleEmpty();
     if (W.sel && W.sel < thisMonday() && !(W.cur && wk(W.cur) === W.sel)) W.sel = null;
     if (!W.cur) {
       // Nächste Woche: eine fällige Vorausplanung wird zur laufenden Woche, sonst eine neue.
-      // Nicht erledigte Projekte der Vorwoche kommen dazu.
+      // Nicht erledigte Projekte der Vorwoche liegen zum Übernehmen bereit.
       const st = nextStart();
       const due = W.plan.filter(w => w.projects.length && wk(w) <= st).sort((a, b) => a.start.localeCompare(b.start))[0];
       const w = due || W.plan.find(x => wk(x) === st) || blankWeek(st);
       W.plan = W.plan.filter(x => x !== w);
-      w.projects = W.backlog.map(b => ({ ...b, carried: true, keep: false, status: 'open' })).concat(w.projects);
+      w.projects = W.backlog.map(waiting).concat(w.projects);
       W.backlog = []; W.cur = w;
       if (W.sel === wk(w)) W.sel = null;
       save();
@@ -225,7 +231,7 @@
   // Wird in eine Woche vor der laufenden etwas eingetragen, ist sie ab dann die laufende.
   function makeActive(w) {
     const old = W.cur;
-    const carried = old.projects.filter(p => p.carried && p.status === 'open');
+    const carried = old.projects.filter(p => p.status === 'wait');
     old.projects = old.projects.filter(p => !carried.includes(p));
     old.projects.forEach(p => { if (!p.carried) p.ahead = true; });
     w.projects = carried.concat(w.projects);
@@ -236,13 +242,14 @@
   // wie cur(), legt aber keine neue Woche an
   const peek = () => viewing || (W.sel && findOpen(W.sel)) || W.cur;
   const active = () => cur().projects.filter(p => p.status === 'open');
-  // Gestrichene Projekte zählen nirgends mit: nicht in Vergleichen, Median und Matrix, nicht in der Planung.
-  const included = () => cur().projects.filter(p => p.status !== 'dropped' && (p.status === 'open' || p.keep));
+  // Für Vergleiche, Median und Matrix zählt nur, was in dieser Woche ansteht oder in ihr erledigt wurde.
+  // Gestrichenes, Verschobenes und nicht Übernommenes zählt nicht. (In abgeschlossenen Wochen steht
+  // „moved“ mit keep für: war geplant, blieb offen.)
+  const included = () => cur().projects.filter(p => p.status === 'open' || (p.keep && (p.status === 'done' || p.status === 'more' || (viewing && p.status === 'moved'))));
   const sumHours = list => Math.round(list.reduce((s, p) => s + (p.hours || 0), 0) * 10) / 10;
-  // Projekte, die zur Planung einer (abgeschlossenen) Woche gehörten. Gestrichene und
-  // vorab (ohne Vergleich) verschobene Projekte zählen nicht dazu.
-  const plannedOf = w => w.projects.filter(p => p.status !== 'dropped' && (p.keep || p.status === 'open' || p.status === 'done' || p.status === 'more'));
-  const shown = () => viewing ? included() : active();
+  // Projekte, die zur Planung einer (abgeschlossenen) Woche gehörten. Gestrichene,
+  // verschobene und nicht übernommene Projekte zählen nicht dazu.
+  const plannedOf = w => w.projects.filter(p => ['open', 'done', 'more'].includes(p.status) || (p.status === 'moved' && p.keep));
   const inShown = r => viewing ? true : r.p.status === 'open';
 
   // ---------- Wochenende, Erinnerung, Verlauf ----------
@@ -252,8 +259,13 @@
   const notBegun = w => mondayIso(w.start) > thisMonday();
   const overdueWeek = () => (W.cur && W.cur.projects.length && isOver(W.cur)) ? W.cur : null;
   const dtx = s => new Date(s).toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' });
-  // Eine leere, längst vergangene Woche ist nichts zum Abschließen: beim nächsten Planen neu beginnen.
-  function dropStaleEmpty() { if (W.cur && !W.cur.projects.length && isOver(W.cur)) W.cur = null; }
+  // Eine vergangene Woche ohne eigene Planung ist nichts zum Abschließen: beim nächsten Planen neu
+  // beginnen. Nicht Übernommenes wartet weiter.
+  function dropStaleEmpty() {
+    if (!W.cur || !isOver(W.cur) || W.cur.projects.some(p => p.status !== 'wait')) return;
+    W.cur.projects.forEach(p => W.backlog.push({ ...base(p), shifts: p.shifts + 1 }));
+    W.cur = null;
+  }
 
   // Wurde ein Projekt aus einer abgeschlossenen Woche weitergegeben (verschoben)? Dann bearbeitet man es
   // dort, wo es jetzt liegt. Sonst gäbe es zwei Kopien mit widersprüchlichem Stand.
@@ -280,7 +292,7 @@
     if (st === 'moved' && was !== 'moved') {
       // wieder verschoben: in der aktuellen Woche bzw. der nächsten Planung wieder aufnehmen
       const copy = { ...base(p), shifts: p.shifts + 1 };
-      if (W.cur) W.cur.projects.push({ ...copy, carried: true, keep: false, status: 'open' });
+      if (W.cur) W.cur.projects.push(waiting(copy));
       else W.backlog.push(copy);
     }
   }
@@ -428,7 +440,7 @@
   const totalClass = sum => { const a = cur().hours; if (!a) return ''; const r = sum / a; return r >= 1 ? 'red' : r >= 0.8 ? 'yellow' : 'green'; };
 
   const ACTS = {
-    edit: 'ändern', move: 'verschieben', drop: 'streichen', restore: 'zurückholen',
+    take: 'übernehmen', edit: 'ändern', move: 'verschieben', drop: 'streichen', restore: 'zurückholen',
     done: 'erledigt wie geplant', more: 'erledigt mit mehr Zeit', reopen: 'zurücknehmen',
   };
   function valuesTag(p) {
@@ -462,7 +474,7 @@
         ${p.desc ? `<div class="pdesc">${esc(p.desc)}</div>` : ''}
       </div>
       <div class="phours">${fmtH(p.hours)}</div>
-      <div class="pacts">${acts.map(a => `<button class="mini${a === 'done' ? ' ok' : a === 'more' ? ' more' : ''}" data-act="${a}">${ACTS[a]}</button>`).join('')}</div>
+      <div class="pacts">${acts.map(a => `<button class="mini${a === 'take' ? ' primary' : a === 'done' ? ' ok' : a === 'more' ? ' more' : ''}" data-act="${a}">${ACTS[a]}</button>`).join('')}</div>
     </div>`;
   }
 
@@ -515,23 +527,26 @@
 
   // ---------- Schritt W2: Projekte erfassen ----------
   function renderPlan() {
-    const c = cur(), over = isOver(c);
+    const c = cur(), over = isOver(c), planned = !over; // in einer abgelaufenen Woche wird nichts Neues geplant
     $('wPlanTitle').textContent = over ? `Letzte Wochenplanung (KW ${kwOf(c)}, abgelaufen)` : 'Aktuelle Wochenplanung';
     updateNotices();
     renderWeekPick();
     renderValues();
     if (!$('aValues').children.length) $('aValues').innerHTML = valueChecks('aVal', []);
     if (document.activeElement !== $('wHours')) $('wHours').value = c.hours == null ? '' : fmt(c.hours);
-    const ahead = c.projects.filter(p => p.ahead && p.status === 'open');
-    const carried = c.projects.filter(p => !p.ahead && p.carried && p.status === 'open');
-    const fresh = c.projects.filter(p => !p.ahead && !p.carried && p.status === 'open');
-    const planActs = ['edit', 'move', 'drop'];
-    $('wAhead').innerHTML = ahead.length ? ahead.map(p => rowHtml(p, planActs)).join('')
-      : '<p class="muted small">Keine im Voraus geplanten Projekte.</p>';
-    $('wCarried').innerHTML = carried.length ? carried.map(p => rowHtml(p, planActs)).join('')
-      : `<p class="muted small">${c === W.cur ? 'Keine offenen Projekte aus der letzten Woche.' : 'Offene Projekte werden übernommen, sobald die Wochen davor abgeschlossen sind.'}</p>`;
+    const mine = c.projects.filter(p => p.status === 'open' && (p.ahead || p.carried));
+    const left = c.projects.filter(p => p.status === 'wait');
+    const fresh = c.projects.filter(p => p.status === 'open' && !p.ahead && !p.carried);
+    const planActs = planned ? ['edit', 'move', 'drop'] : [];
+    document.querySelectorAll('#wstep2 .w-new').forEach(el => { el.hidden = over; });
+    $('aAdd').disabled = over;
+    $('wAheadBox').hidden = !mine.length;
+    $('wAhead').innerHTML = mine.map(p => rowHtml(p, planActs)).join('');
+    $('wCarriedBox').hidden = !left.length;
+    $('wTakeAll').hidden = !planned || left.length < 2;
+    $('wCarried').innerHTML = left.map(p => rowHtml(p, planned ? ['take', 'edit', 'drop'] : [])).join('');
     $('wList').innerHTML = fresh.length ? fresh.map(p => rowHtml(p, planActs)).join('') : '';
-    $('wParked').innerHTML = parkedHtml('Verschoben oder gestrichen', c.projects.filter(p => p.status === 'moved' || p.status === 'dropped'), ['restore']);
+    $('wParked').innerHTML = parkedHtml('Verschoben oder gestrichen', c.projects.filter(p => p.status === 'moved' || p.status === 'dropped'), planned ? ['restore'] : []);
     $('wTrack2').innerHTML = trackingHtml();
     planInfo();
   }
@@ -545,11 +560,12 @@
       : n > MAXP ? `${n} Projekte – bitte auf höchstens ${MAXP} reduzieren (verschieben oder streichen).`
       : `${n} von maximal ${MAXP} Projekten · je Durchlauf ${pairs} mögliche Paare, durch Ableitung werden meist deutlich weniger abgefragt.`;
     $('wToCompare').disabled = n < 2 || n > MAXP;
-    $('aAdd').disabled = n >= MAXP;
+    $('aAdd').disabled = n >= MAXP || isOver(cur());
   }
   function addProject() {
     const label = $('aLabel').value.trim(), h = parseHours($('aHours').value);
     let err = '';
+    if (isOver(cur())) return;
     if (!label) err = 'Bitte ein Stichwort eingeben.';
     else if (h == null || !isFinite(h) || h <= 0) err = 'Bitte die Dauer in Stunden angeben (z. B. 1,5).';
     else if (active().length >= MAXP) err = `Höchstens ${MAXP} Projekte.`;
@@ -566,6 +582,12 @@
     renderPlan();
     $('aLabel').focus();
   }
+  $('wTakeAll').addEventListener('click', () => {
+    const left = cur().projects.filter(p => p.status === 'wait'), room = MAXP - active().length;
+    left.slice(0, room).forEach(p => { p.status = 'open'; p.taken = true; });
+    if (left.length > room) App().toast(`Höchstens ${MAXP} Projekte. ${left.length - room} bleiben stehen.`);
+    save(); App().go(2);
+  });
   $('aAdd').addEventListener('click', addProject);
   ['aLabel', 'aHours', 'aDesc'].forEach(id => $(id).addEventListener('keydown', e => { if (e.key === 'Enter') addProject(); }));
   ['aLabel', 'aHours'].forEach(id => $(id).addEventListener('input', () => { $('aErr').textContent = ''; planInfo(); }));
@@ -587,7 +609,7 @@
     if (key < thisMonday() && key !== wk(base)) return; // keine vergangenen Wochen
     const shut = W.weeks.find(w => wk(w) === key);
     if (shut && !isOver(shut)) {
-      if (confirm(`KW ${isoWeek(parseIso(key))} wurde bereits abgeschlossen, ist aber noch nicht vorbei.\n\nWoche wieder öffnen und weiter planen? Übernommene Projekte kommen dabei zurück.`)) { reopenWeek(shut); App().go(2); }
+      if (confirm(`KW ${isoWeek(parseIso(key))} wurde bereits abgeschlossen, ist aber noch nicht vorbei.\n\nWoche wieder öffnen und weiter planen? Weitergegebene Projekte kommen dabei zurück.`)) { reopenWeek(shut); App().go(2); }
       return;
     }
     if (shut) { alert(`KW ${isoWeek(parseIso(key))} ist bereits abgeschlossen. Sie finden sie im Verlauf.`); return; }
@@ -866,7 +888,7 @@
     const cls = full ? classify(R) : null;
     $('wStTitle').textContent = v ? `Projektstand KW ${kwOf(c)} (abgeschlossen)` : 'Aktueller Projektstand';
     $('wStSub').textContent = weekLabel(c.start) + (v && c.closedAt ? ` · abgeschlossen am ${dtx(c.closedAt)}` : '');
-    $('wAddMore').hidden = v;
+    $('wAddMore').hidden = v || isOver(c);
     const kpi = (val, t, k) => `<div class="kpi${k ? ' ' + k : ''}"><b>${val}</b>${t}</div>`;
     let main, parked;
     if (v) {
@@ -885,7 +907,8 @@
       const acts = ['done', 'more', 'move', 'drop'];
       main = full ? groupsHtml(cls, acts)
         : '<p class="muted small">Die Vergleiche sind nicht abgeschlossen; die Projekte stehen deshalb ohne Priorisierung.</p>' + flatHtml(open, acts, null, 'Alle Projekte dieser Woche sind bearbeitet.');
-      parked = parkedHtml('In dieser Woche bereits bearbeitet', c.projects.filter(p => p.status !== 'open'), ['reopen']);
+      parked = parkedHtml('In dieser Woche bereits bearbeitet', c.projects.filter(p => p.status !== 'open' && p.status !== 'wait'), ['reopen']) +
+        parkedHtml('Aus der letzten Woche, nicht übernommen', c.projects.filter(p => p.status === 'wait'), ['take', 'done', 'more', 'drop'], () => 'zählt nicht mit');
     }
     $('wStGroups').innerHTML = main;
     $('wStDone').innerHTML = parked;
@@ -900,7 +923,7 @@
       ? 'Abschließen lässt sich diese Woche, sobald die Wochen davor abgeschlossen sind.'
       : v
       ? `Abgeschlossen am ${c.closedAt ? dtx(c.closedAt) : '–'}. Änderungen werden direkt gespeichert. Die Woche lässt sich jederzeit weiter bearbeiten oder als PDF zeigen.`
-      : 'Prüfen Sie oben den Stand und schließen Sie die Woche dann ab. Sie wird im Verlauf gespeichert und lässt sich danach weiter bearbeiten oder als PDF zeigen. Noch offene und verschobene Projekte erscheinen in der nächsten Woche unter den nicht erledigten Projekten; ihre Verschiebungen zählen dabei um eins hoch.';
+      : 'Prüfen Sie oben den Stand und schließen Sie die Woche dann ab. Sie wird im Verlauf gespeichert und lässt sich danach weiter bearbeiten oder als PDF zeigen. Nicht erledigte Projekte liegen in der nächsten Woche zum Übernehmen bereit; ihre Verschiebungen zählen dabei um eins hoch.';
     $('wNewWeek').hidden = v || later; $('wPdf2').hidden = !v;
   }
   $('wToResult').addEventListener('click', () => App().go(4));
@@ -910,8 +933,8 @@
   $('wNewWeek').addEventListener('click', () => {
     const c = W.cur;
     if (!c || viewing || cur() !== c || notBegun(c)) return;
-    const carry = c.projects.filter(p => p.status === 'open' || p.status === 'moved').length;
-    if (!confirm(`${weekLabel(c.start)} abschließen?\n\n${isOver(c) ? '' : 'Die Woche ist noch nicht vorbei. '}Sie wird im Verlauf gespeichert und lässt sich danach weiter bearbeiten. ${carry} offene bzw. verschobene Projekte werden in die nächste Woche übernommen.`)) return;
+    const carry = c.projects.filter(p => ['open', 'moved', 'wait'].includes(p.status)).length;
+    if (!confirm(`${weekLabel(c.start)} abschließen?\n\n${isOver(c) ? '' : 'Die Woche ist noch nicht vorbei. '}Sie wird im Verlauf gespeichert und lässt sich danach weiter bearbeiten. ${carry} nicht erledigte Projekte liegen dann in der nächsten Woche zum Übernehmen bereit.`)) return;
     if (isOver(c)) { finishWeek(); return; }
     const snap = closeWeek();
     justClosed = snap ? snap.closedAt : null;
@@ -922,10 +945,11 @@
   function closeWeek() {
     const c = W.cur;
     if (!c) return null;
-    c.projects.forEach(p => { if (p.status === 'open') { p.status = 'moved'; p.keep = true; } });
+    // keep unterscheidet: war geplant und blieb offen (true) oder wurde vorher verschoben (false)
+    c.projects.forEach(p => { if (p.status === 'moved') p.keep = false; else if (p.status === 'open') { p.status = 'moved'; p.keep = true; } });
     const snap = JSON.parse(JSON.stringify(c));
     snap.closedAt = new Date().toISOString();
-    c.projects.filter(p => p.status === 'moved').forEach(p => { W.backlog.push({ ...base(p), shifts: p.shifts + 1 }); });
+    c.projects.filter(p => p.status === 'moved' || p.status === 'wait').forEach(p => { W.backlog.push({ ...base(p), shifts: p.shifts + 1 }); });
     W.weeks.unshift(snap);
     W.weeks.sort((a, b) => b.start.localeCompare(a.start) || b.closedAt.localeCompare(a.closedAt));
     W.weeks = W.weeks.slice(0, MAXWEEKS);
@@ -951,7 +975,7 @@
     W.weeks = W.weeks.filter(x => x !== w);
     delete w.closedAt;
     const later = [W.cur, ...W.plan].filter(x => x && wk(x) > wk(w));
-    w.projects.filter(p => p.status === 'moved').forEach(p => {
+    w.projects.filter(p => p.status === 'moved' || p.status === 'wait').forEach(p => {
       const host = later.find(x => x.projects.some(q => q.id === p.id));
       const copy = W.backlog.find(q => q.id === p.id) || (host && host.projects.find(q => q.id === p.id));
       // In einer späteren Woche schon erledigt oder dort abgeschlossen: Das Projekt lebt dort weiter,
@@ -966,7 +990,7 @@
       if (host) host.projects = host.projects.filter(q => q !== copy);
       Object.assign(p, base(copy), { shifts: p.shifts }); // Änderungen an der Kopie behalten
       if (copy.status === 'dropped') p.status = 'dropped';
-      else if (copy.status !== 'moved' && p.keep) p.status = 'open'; // ohne keep schon vor dem Abschluss aussortiert
+      else if (copy.status !== 'moved' && p.status === 'moved' && p.keep) p.status = 'open'; // ohne keep schon vor dem Abschluss aussortiert
     });
     const old = W.cur;
     if (old && wk(old) < wk(w)) W.plan.push(w);
@@ -1009,24 +1033,23 @@
     }
     else if (viewing && ACT_ST[act]) { setClosedStatus(p, c, ACT_ST[act]); }
     else if (act === 'move' || act === 'drop') {
-      // keep: wurde mit verglichen. Verschobene bleiben damit in der Auswertung, gestrichene nicht (siehe included).
-      if (complete() && (p.status === 'open' || p.keep)) p.keep = true;
+      p.keep = false;
       p.status = act === 'move' ? 'moved' : 'dropped';
       if (editId === p.id) editId = null;
     }
-    else if (act === 'restore') {
+    else if (act === 'restore' || act === 'take') {
       if (active().length >= MAXP) { alert(`Höchstens ${MAXP} Projekte.`); return; }
-      p.status = 'open';
+      p.status = 'open'; p.taken = true;
     }
     else if (act === 'done' || act === 'more') {
-      if (complete()) p.keep = true;
+      if (p.status === 'open' && complete()) p.keep = true;
       p.status = act;
       W.tracking = W.tracking.filter(t => !(t.id === p.id && t.week === c.start));
       W.tracking.push({ ...base(p), result: act, week: c.start });
     }
     else if (act === 'reopen') {
       W.tracking = W.tracking.filter(t => !(t.id === p.id && t.week === c.start));
-      p.status = 'open';
+      p.status = 'open'; p.taken = true;
     }
     save();
     App().go(App().step());
@@ -1174,7 +1197,7 @@
   function noteHtml() {
     if (viewing) return `<span><b>KW ${kwOf(viewing)}</b> ist abgeschlossen und lässt sich weiter bearbeiten. Änderungen werden direkt gespeichert.</span>${isOver(viewing) ? '' : '<button type="button" class="mini" data-wnote="reopen">Woche wieder öffnen</button>'}<button type="button" class="mini" data-wnote="live">${liveLabel()}</button>`;
     const o = overdueWeek();
-    if (o) return `<span><b>KW ${kwOf(o)}</b> ist vorbei. Bitte schließen Sie die Woche ab, damit sie im Verlauf gespeichert wird. Offene Projekte werden übernommen.</span><button type="button" class="mini primary go" data-wnote="finish">${FINISH}</button><button type="button" class="mini" data-wnote="close">Stand prüfen</button>`;
+    if (o) return `<span><b>KW ${kwOf(o)}</b> ist vorbei. Bitte schließen Sie die Woche ab, bevor Sie die aktuelle planen. Offenes liegt danach zum Übernehmen bereit.</span><button type="button" class="mini primary go" data-wnote="finish">${FINISH}</button><button type="button" class="mini" data-wnote="close">Stand prüfen</button>`;
     const c = peek();
     if (c && notBegun(c)) return `<span>Sie planen <b>KW ${kwOf(c)}</b> im Voraus.</span>${liveClosed() && c === W.cur ? '' : `<button type="button" class="mini" data-wnote="live">${liveLabel()}</button>`}`;
     return '';
@@ -1201,7 +1224,7 @@
   // ---------- Schritt W6: Verlauf ----------
   function weekStats(w) {
     const n = st => w.projects.filter(p => p.status === st).length, pl = plannedOf(w);
-    return { done: n('done'), more: n('more'), moved: n('moved'), dropped: n('dropped'), open: n('open'), count: pl.length,
+    return { done: n('done'), more: n('more'), moved: n('moved'), dropped: n('dropped'), open: n('open'), left: n('open') + n('moved') + n('wait'), count: pl.length,
       planned: sumHours(pl), doneH: sumHours(w.projects.filter(p => p.status === 'done' || p.status === 'more')) };
   }
   function renderHistory() {
@@ -1209,7 +1232,7 @@
     let note = '';
     const jw = justClosed && W.weeks.find(x => x.closedAt === justClosed);
     if (jw) {
-      note = `<div class="status ok">KW ${kwOf(jw)} ist abgeschlossen und im Verlauf gespeichert. Noch offene Projekte erscheinen in der nächsten Wochenplanung unter den nicht erledigten Projekten.</div>
+      note = `<div class="status ok">KW ${kwOf(jw)} ist abgeschlossen und im Verlauf gespeichert. Nicht erledigte Projekte liegen in der nächsten Woche zum Übernehmen bereit.</div>
         <p class="ac-row"><button type="button" class="mini dl" data-hist="pdf" data-key="${esc(jw.closedAt)}">Als PDF zeigen</button>
         <button type="button" class="mini primary go" data-hist="open">Neue Woche planen</button></p>`;
     }
@@ -1260,7 +1283,7 @@
     const st = weekStats(w);
     $('cdBody').innerHTML = `
       <p><b>${weekLabel(w.start)}</b> ist vorbei.</p>
-      <p>${st.done + st.more} von ${st.count} Projekten sind erledigt. ${st.open + st.moved ? `${st.open + st.moved} offene bzw. verschobene werden in die aktuelle Woche übernommen.` : 'Es ist nichts mehr offen.'}</p>
+      <p>${st.done + st.more} von ${st.count} Projekten sind erledigt. ${st.left ? `${st.left} nicht erledigte liegen danach in der aktuellen Woche zum Übernehmen bereit.` : 'Es ist nichts mehr offen.'}</p>
       <p class="muted small">Ist noch etwas erledigt, das hier fehlt? Dann zuerst den Stand prüfen.</p>
       <div class="ac-choice"><button type="button" class="primary go" data-cd="finish">${FINISH}</button><button type="button" data-cd="go">Stand prüfen</button></div>`;
     cd.showModal();
@@ -1289,7 +1312,7 @@
   // einem Kurs mit Freigabe beigetreten ist.
   function stats() {
     const c = W.cur, r1 = v => Math.round(v * 10) / 10;
-    const ps = c ? c.projects.filter(p => p.status !== 'dropped') : []; // geplante Projekte der Woche (ohne gestrichene)
+    const ps = c ? c.projects.filter(p => p.status !== 'dropped' && p.status !== 'wait') : []; // Projekte dieser Woche
     const planned = sumHours(ps), priv = sumHours(ps.filter(p => p.kind === 'private'));
     const cnt = st => ps.filter(p => p.status === st).length;
     const ref = [iso(mondayOf(new Date())), c ? mondayIso(c.start) : ''].sort().pop();
@@ -1337,6 +1360,7 @@
       if (viewing) return n === 2 || n === 3 ? 'Abgeschlossene Wochen bearbeiten Sie unter „Ergebnis“ und „Projektstand“. Neue Projekte gehören in die aktuelle Woche.' : null;
       if (n === 2) return null;
       const c = peek();
+      if (n === 3 && c && isOver(c)) return 'Diese Woche ist vorbei. Bitte zuerst abschließen, dann die aktuelle Woche planen.';
       if (n === 5) return c && c.projects.length ? null : 'Bitte zuerst unter „Projekte“ Projekte erfassen.';
       const k = c ? c.projects.filter(p => p.status === 'open').length : 0;
       if (k < 2) return 'Bitte zuerst unter „Projekte“ mindestens zwei Projekte erfassen.';
