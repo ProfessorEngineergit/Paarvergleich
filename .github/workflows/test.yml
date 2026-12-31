@@ -21,3 +21,4 @@ jobs:
       - run: node tests/week.test.js
       - run: node tests/random.test.js
       - run: node tests/multi.test.js
+      - run: node tests/drop.test.js

@@ -45,7 +45,7 @@ h=await L.launch(SUN,8102);await h.seed(seed(AB()));await h.p.evaluate(()=>PVApp
 // Umstieg v4/v5 -> neu mit Service Worker
 for(const v of ['v4','v5']){st.dir=path.join(TMP,v);h=await L.launch(null,8102,'allow');await h.p.goto(h.url);await h.p.waitForTimeout(1500);await h.p.reload();await h.p.waitForTimeout(500);
  st.dir=N;await h.p.reload();await h.p.waitForTimeout(3500);const c=await h.p.evaluate(async()=>[await caches.keys(),(await(await fetch('week.js')).text()).includes('reopenWeek'),PVWeek.setData.toString().length,performance.getEntriesByType('navigation')[0].type, JSON.parse(localStorage.getItem('prio-sync-v1')||'{}').schema]);
- ok(v+' -> neu ohne Zutun im selben Besuch',c[0].join()==='prio-v8'&&c[1]&&c[4]===6,c);
+ ok(v+' -> neu ohne Zutun im selben Besuch',c[0].join()===fs.readFileSync(path.join(N,'sw.js'),'utf8').match(/CACHE = '([^']+)'/)[1]&&c[1]&&c[4]===6,c);
  await h.c.setOffline(true);await new Promise(r=>s.close(r)&&s.closeAllConnections());await h.p.reload();ok(v+': danach offline startbar',await h.p.isVisible('#steps'));await h.b.close();await new Promise(r=>s.listen(8102,r));}
 // Ab-/Anmelden mit nachgebautem Supabase; jsonb sortiert Schluessel um
 h=await L.launch(SUN,8102);await h.p.addInitScript(()=>{const sort=v=>Array.isArray(v)?v.map(sort):v&&typeof v==='object'?Object.fromEntries(Object.keys(v).sort((a,b)=>a.length-b.length||(a<b?-1:1)).map(k=>[k,sort(v[k])])):v;

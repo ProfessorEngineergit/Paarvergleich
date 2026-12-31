@@ -68,6 +68,7 @@
     const L = matrix(n, 0);
     const asked = matrix(n, false);
     const askedCount = new Array(n).fill(0);
+    const derived = matrix(n, false); // aus einem entfernten Item übernommen (siehe without), nicht selbst gefragt
     const G = matrix(n, 0); // nur abgestuft (Einzelperson): Stufen, positiv = Zeilen-Item höher
     graded = !!graded && N === 1;
     let used = 0;
@@ -77,6 +78,7 @@
       L[i][j] = a.x; L[j][i] = N - a.x;
       asked[i][j] = asked[j][i] = true;
       askedCount[i]++; askedCount[j]++;
+      derived[i][j] = derived[j][i] = !!a.derived;
       if (graded) { const g = a.x === 1 ? gradeOf(a) : -gradeOf(a); G[i][j] = g; G[j][i] = -g; }
       used++;
     }
@@ -100,7 +102,7 @@
       }
     }
 
-    const A = { n, N, L, asked, askedCount, known, maj, fast, used, items };
+    const A = { n, N, L, asked, derived, askedCount, known, maj, fast, used, items };
     A.next = nextQuestion(A);
     A.complete = !A.next;
 
@@ -111,7 +113,7 @@
       if (i === j) continue;
       if (known[i][j]) {
         X[i][j] = L[i][j];
-        status[i][j] = asked[i][j] ? 'asked' : 'inferred';
+        status[i][j] = asked[i][j] && !derived[i][j] ? 'asked' : 'inferred';
       } else if (fast && A.complete) {
         if (i < j) {
           const e = estimate(A, i, j);
@@ -141,7 +143,10 @@
   }
 
   // Abstufung einer Antwort: 1 = etwas höher, 2 = höher, 3 = viel höher.
-  function gradeOf(a) { return a.g >= 1 && a.g <= 3 ? Math.round(a.g) : 1; }
+  function gradeOf(a) {
+    if (a.derived) return a.g; // Abstand über ein entferntes Item hinweg, kann größer als 3 sein
+    return a.g >= 1 && a.g <= 3 ? Math.round(a.g) : 1;
+  }
 
   const MIN_GAP = 0.2; // Mindestabstand zweier Ränge in Stufen (bleibt auch nach dem Runden auf 0,1 unterscheidbar)
   const round1 = v => Math.round(v * 10) / 10;
@@ -186,11 +191,26 @@
     order.forEach((k, t) => { if (t) acc += MIN_GAP + h[t - 1]; scale[k] = acc; });
 
     for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
-      if (i !== j) X[i][j] = asked[i][j] ? G[i][j] : round1(scale[i] - scale[j]);
+      if (i !== j) X[i][j] = asked[i][j] && !A.derived[i][j] ? G[i][j] : round1(scale[i] - scale[j]);
     }
     A.scale = scale.map(round1);
     A.points = A.scale;
     A.maxPts = Math.max(...A.scale);
+  }
+
+  // Einzelperson: Items aus den Antworten entfernen, ohne die Schlüsse zu verlieren, die nur über
+  // sie liefen. Aus a > x und x > b wird a > b (Abstand = Summe der Stufen), x entfällt.
+  function without(answers, ids) {
+    let edges = answers.map(a => ({ hi: a.x === 1 ? a.a : a.b, lo: a.x === 1 ? a.b : a.a, g: gradeOf(a), src: a }));
+    for (const x of ids) {
+      const above = edges.filter(e => e.lo === x), below = edges.filter(e => e.hi === x);
+      edges = edges.filter(e => e.lo !== x && e.hi !== x);
+      for (const u of above) for (const d of below) {
+        if (u.hi === d.lo || edges.some(e => (e.hi === u.hi && e.lo === d.lo) || (e.hi === d.lo && e.lo === u.hi))) continue;
+        edges.push({ hi: u.hi, lo: d.lo, g: u.g + d.g });
+      }
+    }
+    return edges.map(e => e.src || { a: e.hi, b: e.lo, x: 1, g: e.g, derived: true });
   }
 
   // Schätzwert für ein nicht gefragtes Paar im Schnellmodus: Mitte des zulässigen Bereichs,
@@ -289,5 +309,5 @@
     return rows;
   }
 
-  global.PV = { analyze, ranking, closure, matrix };
+  global.PV = { analyze, without, ranking, closure, matrix };
 })(typeof window !== 'undefined' ? window : globalThis);
