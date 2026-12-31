@@ -20,3 +20,4 @@ jobs:
       - run: npx playwright install --with-deps chromium
       - run: node tests/week.test.js
       - run: node tests/random.test.js
+      - run: node tests/multi.test.js

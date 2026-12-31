@@ -24,7 +24,10 @@
 
   // ---------- App installierbar machen (PWA) ----------
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
-    window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(() => { /* ohne Offline-Modus weiter */ }));
+    window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js').then(reg => {
+      // Lange offene Fenster (z. B. installierte App): beim Zurückkehren nach einer neuen Version sehen
+      document.addEventListener('visibilitychange', () => { if (reg && document.visibilityState === 'visible') reg.update().catch(() => { /* offline */ }); });
+    }).catch(() => { /* ohne Offline-Modus weiter */ }));
   }
   let installEvt = null;
   window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; if (dlg.open) render(); });
@@ -114,9 +117,14 @@
     else { lastSaved = lastSaved || new Date(data.updated_at); setStatus('saved'); }
   }
   function adopt(row) {
-    apply(row.data);
+    // Ein Gerät mit älterer App-Version kennt die Entscheidungen (multi) nicht und speichert ohne sie:
+    // dann die hiesigen behalten und wieder ins Konto schreiben, statt sie zu löschen.
+    const local = window.PVApp.getState().multi, d = row.data;
+    const keep = !!(d && d.app && !('multi' in d.app) && !window.PVMulti.isEmpty(local));
+    apply(keep ? { ...d, app: { ...d.app, multi: local } } : d);
     meta.uid = user.id; meta.dirty = false; meta.remoteAt = row.updated_at; saveMeta();
     lastSaved = new Date(row.updated_at); setStatus('saved');
+    if (keep) touch();
   }
   // Inhalte vergleichen: Die Datenbank (jsonb) sortiert Schlüssel um, daher unabhängig von der Reihenfolge.
   // Welcher Schritt oder welche Woche gerade offen ist, zählt nicht als Unterschied.
@@ -125,7 +133,9 @@
     ? Object.fromEntries(Object.keys(v).sort().map(k => [k, canon(v[k])])) : v;
   const content = d => {
     const drop = o => Object.fromEntries(Object.entries(o || {}).filter(([k]) => !VIEW_KEYS.includes(k)));
-    return JSON.stringify(canon({ app: drop(d.app), week: drop(d.week) }));
+    const app = drop(d.app);
+    if (window.PVMulti.isEmpty(app.multi)) delete app.multi; // fehlt in älteren Ständen
+    return JSON.stringify(canon({ app, week: drop(d.week) }));
   };
   const sameData = d => { try { return content(d) === content(snapshot()); } catch (e) { return false; } };
   function failed(error) {

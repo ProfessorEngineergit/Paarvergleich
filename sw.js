@@ -5,9 +5,9 @@
  * Bibliotheken (feste Versionen) kommen sofort aus dem Cache.
  * Anfragen an Supabase (Konto, Daten) laufen immer direkt übers Netz.
  */
-const CACHE = 'prio-v7';
+const CACHE = 'prio-v8';
 const SHELL = [
-  './', './index.html', './style.css', './engine.js', './week.js', './app.js', './sync.js',
+  './', './index.html', './style.css', './engine.js', './week.js', './multi.js', './app.js', './sync.js',
   './manifest.webmanifest', './impressum.html', './datenschutz.html',
   './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png', './icons/favicon-32.png',
 ];

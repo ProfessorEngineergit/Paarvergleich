@@ -16,6 +16,12 @@ for(const now of ['2026-12-23T10:00:00+01:00','2026-12-25T10:00:00+01:00',SUN,'2
 // Montag: nichts automatisch, Abschluss uebernimmt
 let h=await L.launch(MON,8102);await h.seed(seed(AB(),{plan:[L.wk('2026-12-28',[L.proj('n','N53',{ahead:true})])]}));let q=await h.st();ok('Montag: nicht automatisch abgeschlossen',q.cur.startsWith('2026-12-21')&&!q.weeks.length,q);
 await h.p.waitForTimeout(900);await h.p.click('[data-cd=go]');await h.p.click('#wNewWeek');await h.p.evaluate(()=>PVApp.go(2));q=await h.st();ok('Montag: Abschluss, Uebernahme + Vorausplanung',q.cur==='2026-12-28: A/open, B/open, N53/open'&&q.weeks.length===1,q);await h.b.close();
+// Zettel: ein Klick schliesst die abgelaufene Woche ab und zeigt die aktuelle Planung (an jedem Wochentag)
+await Promise.all(['2026-12-28','2026-12-31','2027-01-01','2027-01-03'].map(async d=>{for(const weg of ['dialog','leiste']){const h=await L.launch(d+'T10:00:00+01:00',8102);
+ await h.seed(seed(L.wk('2026-12-21',[L.proj('a','A'),L.proj('b','B',{status:'done'})]),{plan:weg==='leiste'?[L.wk('2026-12-28',[L.proj('n','N53',{ahead:true})])]:[]}));
+ const alt=await h.p.textContent('#wPlanTitle');await h.p.waitForSelector('#closeDlg[open]');
+ if(weg==='dialog')await h.p.click('[data-cd=finish]');else{await h.p.click('#cdX');await h.p.click('#wstep2 [data-wnote=finish]');}
+ const q=await h.st(),t=await h.p.textContent('#wPlanTitle');ok('Zettel '+d+' '+weg,alt.startsWith('Letzte Wochenplanung (KW 52')&&await h.p.isVisible('#wstep2')&&t==='Aktuelle Wochenplanung'&&q.angezeigt.startsWith('KW 53')&&q.cur==='2026-12-28: A/open'+(weg==='leiste'?', N53/open':'')&&q.weeks.length===1&&await h.p.isDisabled('#wPrev')&&!h.errs.length,{q,alt,t,e:h.errs});await h.b.close();}}));
 // Zukunftswoche nicht abschliessbar
 h=await L.launch(SUN,8102);await h.seed(seed(L.wk('2026-12-28',[L.proj('a','A')])));await h.p.evaluate(()=>PVApp.go(5));ok('Zukunftswoche: kein Abschluss-Button',!(await h.p.isVisible('#wNewWeek')),await h.p.textContent('#wCloseText'));await h.b.close();
 // „Zur laufenden Woche“ = heutige Kalenderwoche, egal welcher Tag und welche Planung gespeichert ist
@@ -39,16 +45,21 @@ h=await L.launch(SUN,8102);await h.seed(seed(AB()));await h.p.evaluate(()=>PVApp
 // Umstieg v4/v5 -> neu mit Service Worker
 for(const v of ['v4','v5']){st.dir=path.join(TMP,v);h=await L.launch(null,8102,'allow');await h.p.goto(h.url);await h.p.waitForTimeout(1500);await h.p.reload();await h.p.waitForTimeout(500);
  st.dir=N;await h.p.reload();await h.p.waitForTimeout(3500);const c=await h.p.evaluate(async()=>[await caches.keys(),(await(await fetch('week.js')).text()).includes('reopenWeek'),PVWeek.setData.toString().length,performance.getEntriesByType('navigation')[0].type, JSON.parse(localStorage.getItem('prio-sync-v1')||'{}').schema]);
- ok(v+' -> neu ohne Zutun im selben Besuch',c[0].join()==='prio-v7'&&c[1]&&c[4]===6,c);
+ ok(v+' -> neu ohne Zutun im selben Besuch',c[0].join()==='prio-v8'&&c[1]&&c[4]===6,c);
  await h.c.setOffline(true);await new Promise(r=>s.close(r)&&s.closeAllConnections());await h.p.reload();ok(v+': danach offline startbar',await h.p.isVisible('#steps'));await h.b.close();await new Promise(r=>s.listen(8102,r));}
 // Ab-/Anmelden mit nachgebautem Supabase; jsonb sortiert Schluessel um
 h=await L.launch(SUN,8102);await h.p.addInitScript(()=>{const sort=v=>Array.isArray(v)?v.map(sort):v&&typeof v==='object'?Object.fromEntries(Object.keys(v).sort((a,b)=>a.length-b.length||(a<b?-1:1)).map(k=>[k,sort(v[k])])):v;
- let cb,row=null;window.__row=()=>row;window.__in=()=>cb('SIGNED_IN',{user:{id:'u',email:'x@example.com'}});window.__edit=f=>{f(row.data);row.updated_at=new Date().toISOString();};
+ let cb,row=null;window.__row=()=>row;window.__in=()=>cb('SIGNED_IN',{user:{id:'u',email:'x@example.com'}});let ed=0;window.__edit=f=>{f(row.data);row.updated_at=new Date(Date.now()+1000*++ed).toISOString();};
  const q=t=>{const o={select:()=>o,eq:()=>o,in:()=>o,order:()=>o,delete:()=>o,upsert:r=>{if(t==='user_state')row={...r,data:sort(JSON.parse(JSON.stringify(r.data)))};return o;},single:async()=>({data:row}),maybeSingle:async()=>({data:row}),then:f=>f({data:[]})};return o;};
  Object.defineProperty(window,'supabase',{value:{createClient:()=>({from:q,rpc:async()=>({}),auth:{onAuthStateChange:f=>{cb=f;},signOut:async()=>cb('SIGNED_OUT',null)}})}});});
 await h.seed(seed(AB(),{plan:[L.wk('2026-12-28',[L.proj('n','N53',{ahead:true})])]}));await h.p.evaluate(()=>__in());await h.p.waitForTimeout(300);
 const relog=async()=>{await h.p.click('#acctBtn');await h.p.click('[data-a=logout]');await h.p.waitForTimeout(100);await h.p.click('#acctClose');};
 await relog();await h.p.evaluate(()=>PVApp.go(5));await h.p.evaluate(()=>__in());await h.p.waitForTimeout(300);
 ok('Ab-/Anmelden ohne Konflikt-Dialog',!(await h.p.isVisible('[data-a=useRemote]')),0);q=await h.st();ok('Ab-/Anmelden: Daten vollstaendig',q.cur.includes('A/open')&&q.plan.length===1,q);
+// Altes Geraet speichert ohne Entscheidungen: hier bleiben sie erhalten und kommen zurueck ins Konto; geleerte bleiben leer
+const abgleich=async f=>{await h.p.waitForTimeout(1500);await h.p.evaluate(f);await h.p.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));await h.p.waitForTimeout(1600);return h.p.evaluate(()=>[PVApp.getState().multi.items[0],(__row().data.app.multi||{items:['fehlt']}).items[0],PVApp.getState().title]);};
+await h.p.evaluate(()=>{PVApp.multi().items[0]='Opt';PVApp.save();});
+q=await abgleich(()=>__edit(d=>{delete d.app.multi;d.app.title='vom alten Geraet';}));ok('altes Geraet loescht keine Entscheidung',q.join()==='Opt,Opt,vom alten Geraet',q);
+q=await abgleich(()=>__edit(d=>{d.app.multi.items[0]='';}));ok('auf anderem Geraet geleert: auch hier leer',q[0]===''&&q[1]==='',q);
 await relog();await h.p.evaluate(()=>{__edit(d=>{d.week.cur.projects[0].label='anders';});__in();});await h.p.waitForTimeout(300);ok('echter Unterschied fragt weiterhin',await h.p.isVisible('[data-a=useRemote]'),0);ok('keine Fehler',!h.errs.length,h.errs);await h.b.close();
 console.log(n+' Pruefungen, '+bad+' fehlgeschlagen');s.close();process.exit(bad?1:0);})().catch(e=>{console.error(e);process.exit(1)});
