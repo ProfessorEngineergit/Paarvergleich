@@ -112,23 +112,31 @@
         .sort((a, b) => b.start.localeCompare(a.start) || String(b.closedAt).localeCompare(String(a.closedAt))).slice(0, MAXWEEKS);
     }
     w.snooze = isIsoDate(o.snooze) ? o.snooze : null; // Erinnerung zum Abschließen heute zurückgestellt
+    // In eine Planung gehört nur, was für diese Woche eingetragen oder übernommen wurde (taken).
+    // Ältere Programmversionen kannten das nicht und mischten Projekte früherer Wochen unter.
+    [w.cur, ...w.plan].filter(Boolean).forEach(x => {
+      const start = mondayIso(x.start), past = new Set(w.weeks.filter(v => mondayIso(v.start) < start).flatMap(v => v.projects.map(p => p.id)));
+      x.projects.forEach(p => {
+        if (p.status !== 'open' || p.taken) return;
+        if (p.carried || past.has(p.id) || (!p.ahead && madeOn(p.id) < start)) Object.assign(p, { status: 'wait', carried: true, ahead: false });
+        else p.taken = true;
+      });
+    });
     return w;
   }
+  // Die Kennung enthält den Zeitpunkt des Eintragens (siehe newId).
+  function madeOn(id) { return /^p[0-9a-z]{9,13}$/.test(id) ? iso(new Date(parseInt(id.slice(1, 9), 36))) : '9999'; }
   function cleanWeek(c, closed) {
     if (!c || typeof c !== 'object') return null;
     if (closed && !isIsoDate(c.start)) return null;
-    const imp = cleanAnswers(c.imp), urg = cleanAnswers(c.urg), compared = new Set(urg.flatMap(a => [a.a, a.b]));
-    // Ältere Stände: Übriggebliebenes zählte ungefragt mit. Es bleibt nur, wo die Planung schon im
-    // zweiten Durchlauf war; sonst gilt es als nicht übernommen.
-    const status = p => !STATUS.includes(p.status) ? 'open' : !closed && p.status === 'open' && p.carried && !p.taken && !compared.has(p.id) ? 'wait' : p.status;
     return {
       start: isIsoDate(c.start) ? c.start : defaultStart(),
       hours: isFinite(Number(c.hours)) && c.hours !== null && c.hours !== '' ? Math.max(0, Math.round(Number(c.hours) * 10) / 10) : null,
       projects: (Array.isArray(c.projects) ? c.projects : []).map(p => {
         const q = cleanProject(p);
-        return q && { ...q, ahead: !!p.ahead, carried: !!p.carried, taken: !!p.taken, keep: !!p.keep, status: status(p) };
+        return q && { ...q, ahead: !!p.ahead, carried: !!p.carried, taken: !!p.taken, keep: !!p.keep, status: STATUS.includes(p.status) ? p.status : 'open' };
       }).filter(Boolean),
-      imp, urg,
+      imp: cleanAnswers(c.imp), urg: cleanAnswers(c.urg),
       log: Array.isArray(c.log) ? c.log.filter(d => d === 'imp' || d === 'urg') : [],
       ...(closed ? { closedAt: typeof c.closedAt === 'string' && !isNaN(Date.parse(c.closedAt)) ? c.closedAt : new Date().toISOString() } : {}),
     };
@@ -297,8 +305,15 @@
     }
   }
 
+  // Erledigtes bleibt in der Auswertung, solange es mit allen verglichen ist (die übrigen Positionen
+  // bleiben dann stabil). Kommt danach Neues dazu, wird nicht mehr nach Erledigtem gefragt.
   function analyses() {
-    const c = cur(), inc = included();
+    const all = included(), rest = all.filter(p => p.status !== 'done' && p.status !== 'more');
+    const R = analyse(all);
+    return R.complete || rest.length === all.length ? R : analyse(rest);
+  }
+  function analyse(inc) {
+    const c = cur();
     const letter = {};
     inc.forEach((p, k) => { letter[p.id] = k < ABC.length ? ABC[k] : String(k + 1); });
     const items = inc.map(p => ({ letter: letter[p.id], label: p.label }));
@@ -507,6 +522,9 @@
       : `<p class="muted">${emptyMsg || 'Keine Projekte.'}</p>`;
   }
 
+  // Geplant, aber nicht mit allen übrigen verglichen (z. B. erledigt, bevor Neues dazukam)
+  const restHtml = (list, R, acts, noteFn) => { const l = list.filter(p => !R.inc.includes(p)); return l.length ? `<div class="parked"><h4>Ohne Priorisierung</h4>${flatHtml(l, acts, noteFn)}</div>` : ''; };
+
   function parkedHtml(title, list, acts, noteFn) {
     if (!list.length) return '';
     const actsOf = p => typeof acts === 'function' ? acts(p) : acts;
@@ -577,7 +595,7 @@
     const kind = document.querySelector('input[name=aKind]:checked').value;
     const values = readChecks(document, 'aVal');
     const c = cur(), ahead = c !== W.cur && wk(c) > wk(W.cur);
-    c.projects.push({ id: newId(), label, hours: h, desc: $('aDesc').value.trim(), kind, values, shifts: 0, ahead, carried: false, keep: false, status: 'open' });
+    c.projects.push({ id: newId(), label, hours: h, desc: $('aDesc').value.trim(), kind, values, shifts: 0, ahead, taken: true, carried: false, keep: false, status: 'open' });
     if (c !== W.cur && wk(c) < wk(W.cur)) makeActive(c);
     document.querySelectorAll('input[name=aVal]').forEach(i => { i.checked = false; });
     save();
@@ -723,7 +741,7 @@
   function undo() {
     const c = cur();
     // Letzte Antwort, deren beide Projekte noch mitzählen (sonst bliebe der Klick ohne Wirkung).
-    const ids = new Set(included().map(p => p.id)), at = { imp: c.imp.length, urg: c.urg.length };
+    const ids = new Set(analyses().inc.map(p => p.id)), at = { imp: c.imp.length, urg: c.urg.length };
     const order = c.log.length === at.imp + at.urg ? c.log.slice() : [...c.imp.map(() => 'imp'), ...c.urg.map(() => 'urg')];
     for (let k = order.length - 1; k >= 0; k--) {
       const dim = order[k], a = c[dim][--at[dim]];
@@ -772,7 +790,7 @@
     // Matrix, Bilanz und Details gibt es nur mit Priorisierung
     ['wMatrix', 'wBalance', 'wDetImp'].forEach(id => { $(id).closest('.card').hidden = !full; });
     if (full) {
-      $('wGroups').innerHTML = v ? groupsHtml(cls, () => ['edit'], { all: true, note: p => closedNote(p, c) }) : groupsHtml(cls, ['edit', 'move', 'drop']);
+      $('wGroups').innerHTML = v ? groupsHtml(cls, () => ['edit'], { all: true, note: p => closedNote(p, c) }) + restHtml(list, R, () => ['edit'], p => closedNote(p, c)) : groupsHtml(cls, ['edit', 'move', 'drop']);
       drawMatrix($('wMatrix'), cls);
       $('wBalance').innerHTML = balanceHtml(list);
       detail($('wDetImp'), R.imp);
@@ -900,7 +918,7 @@
       $('wStKpis').innerHTML = kpi(cnt(c, 'done') + cnt(c, 'more'), 'erledigt') + kpi(cnt(c, 'moved'), 'verschoben') + kpi(cnt(c, 'dropped'), 'gestrichen') +
         kpi(fmtH(plH), 'geplant', 'tot-' + totalClass(plH)) + kpi(fmtH(c.hours), 'verfügbar');
       main = '<p class="muted small">Der Stand lässt sich weiter ändern. Projekte, die in eine spätere Woche übernommen wurden, bearbeiten Sie dort.</p>' +
-        (full ? groupsHtml(cls, acts, { all: true, note }) : flatHtml(pl, acts, note));
+        (full ? groupsHtml(cls, acts, { all: true, note }) + restHtml(pl, R, acts, note) : flatHtml(pl, acts, note));
       parked = parkedHtml('Gestrichen oder vorab aussortiert (nicht Teil der Planung)', c.projects.filter(p => !pl.includes(p)), acts, note);
     } else {
       const open = active(), openH = sumHours(open);
