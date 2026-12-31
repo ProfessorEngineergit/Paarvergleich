@@ -63,7 +63,7 @@
   }
   // Hinweis, wenn ein Schritt erreichbar ist, aber nichts mehr zu tun hat.
   function stepNote(n) {
-    if (n !== 3 || !S.mode) return null;
+    if (!S.mode || n !== (S.mode === 'multi' ? 5 : 3)) return null;
     const done = S.mode === 'week' ? window.PVWeek.complete() : S.mode === 'multi' ? window.PVMulti.complete() : analysis().complete;
     return done ? 'Alle Vergleiche sind beantwortet. Zum Korrigieren im Ergebnis „Zu den Vergleichen“ wählen.' : null;
   }
@@ -124,6 +124,37 @@
     if (S.step === 4) renderStep4();
   }
 
+  // Tasten nur auswerten, wenn sie der Frage gelten: nicht in Feldern, Dialogen oder bei Browser-Kürzeln.
+  const keysFree = e => !/INPUT|TEXTAREA|SELECT/.test(e.target.tagName) && !document.querySelector('dialog[open]') && !e.altKey &&
+    (!(e.ctrlKey || e.metaKey) || e.key === 'z') && !e.repeat;
+
+  // Stichwort korrigiert oder durch etwas anderes ersetzt? Ersetzt heißt: alte Antworten passen nicht mehr.
+  function sameLabel(a, b) {
+    a = a.trim().toLowerCase(); b = b.trim().toLowerCase();
+    if (a === b) return true;
+    if (Math.min(a.length, b.length) < 3) return false;
+    if (a.startsWith(b) || b.startsWith(a)) return true;
+    let row = [...Array(b.length + 1).keys()]; // Zahl der geänderten Zeichen (Levenshtein)
+    for (let i = 1; i <= a.length; i++) {
+      const next = [i];
+      for (let j = 1; j <= b.length; j++) next.push(Math.min(next[j - 1] + 1, row[j] + 1, row[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)));
+      row = next;
+    }
+    return row[b.length] <= Math.max(1, Math.floor(Math.max(a.length, b.length) / 3));
+  }
+  // drop(i) entfernt die Antworten zu Zeile i und meldet, ob es welche gab.
+  function watchLabels(box, drop) {
+    box.addEventListener('focusin', e => { if (e.target.dataset.i != null) e.target.dataset.was = e.target.value; });
+    box.addEventListener('change', e => {
+      const el = e.target, was = el.dataset.was || '';
+      if (el.dataset.i == null) return;
+      el.dataset.was = el.value;
+      if (!was.trim() || sameLabel(was, el.value) || !drop(+el.dataset.i)) return;
+      save();
+      if (el.value.trim()) toast('Neues Stichwort: Die Vergleiche dazu werden neu gefragt.');
+    });
+  }
+
   // ---------- Schritt 1 ----------
   function renderStep1() {
     document.querySelectorAll('input[name=mode]').forEach(r => { r.checked = r.value === S.mode; });
@@ -169,7 +200,6 @@
   $('toStep2').addEventListener('click', () => { if (S.mode) go(2); });
 
   // ---------- Schritt 2 ----------
-  let labelsAtEntry = null;
   function renderStep2() {
     const box = $('itemRows');
     if (!box.children.length) {
@@ -180,9 +210,13 @@
         if (i == null) return;
         S.labels[+i] = e.target.value; save(); itemInfo();
       });
+      watchLabels(box, i => {
+        const n = S.answers.length;
+        S.answers = S.answers.filter(a => a.a !== LETTERS[i] && a.b !== LETTERS[i]);
+        return S.answers.length < n;
+      });
     }
     box.querySelectorAll('input').forEach(inp => { inp.value = S.labels[+inp.dataset.i]; });
-    labelsAtEntry = JSON.stringify(items());
     itemInfo();
   }
   function itemInfo() {
@@ -194,6 +228,7 @@
     $('toStep3').disabled = n < 2;
   }
   $('pasteBtn').addEventListener('click', () => {
+    if (!$('pasteArea').value.trim()) return;
     const lines = $('pasteArea').value.split(/\r?\n/);
     const labels = Array(20).fill('');
     let pos = 0;
@@ -203,17 +238,17 @@
       if (m) { const i = LETTERS.indexOf(m[1].toLowerCase()); labels[i] = m[2].trim().slice(0, 80); pos = i + 1; }
       else { if (pos < 20) labels[pos] = line.trim().slice(0, 80); pos++; }
     }
+    // Antworten wandern mit ihrem Stichwort; zu neuen Stichwörtern gibt es noch keine.
+    const to = Object.fromEntries(S.labels.map((l, i) => [LETTERS[i], l.trim() && LETTERS[labels.findIndex(x => x.trim() === l.trim())]]));
+    S.answers = S.answers.filter(a => to[a.a] && to[a.b]).map(a => ({ ...a, a: to[a.a], b: to[a.b] }));
     S.labels = labels; save(); renderStep2();
     $('pasteArea').value = '';
     $('pasteArea').closest('details').open = false;
   });
   $('back1').addEventListener('click', () => go(1));
   $('toStep3').addEventListener('click', () => {
-    if (S.answers.length && labelsAtEntry !== JSON.stringify(items())) {
-      // Antworten zu entfernten Items werden ignoriert; geänderte Stichwörter behalten ihre Antworten.
-      const letters = new Set(items().map(o => o.letter));
-      S.answers = S.answers.filter(a => letters.has(a.a) && letters.has(a.b));
-    }
+    const letters = new Set(items().map(o => o.letter));
+    S.answers = S.answers.filter(a => letters.has(a.a) && letters.has(a.b));
     go(3);
   });
 
@@ -290,7 +325,7 @@
     save(); render();
   }
   document.addEventListener('keydown', e => {
-    if (S.step !== 3 || S.mode !== 'single' || e.target.tagName === 'INPUT') return;
+    if (S.step !== 3 || S.mode !== 'single' || !keysFree(e)) return;
     const gb = document.querySelectorAll('#question .gpick');
     const btns = document.querySelectorAll('#question .pick');
     if (gb.length === 6 && /^[1-6]$/.test(e.key)) gb[+e.key - 1].click();
@@ -618,11 +653,15 @@
     const f = e.target.files[0]; if (!f) return;
     f.text().then(t => {
       const o = JSON.parse(t);
-      S = sanitize(o); save();
-      if (o && o.week) window.PVWeek.setData(o.week);
+      if (!o || typeof o !== 'object' || !(Array.isArray(o.labels) || o.week || o.multi)) throw new Error('keine Sitzung');
+      const empty = window.PVApp.isEmpty() && window.PVWeek.isEmpty();
+      if (!empty && !confirm('Gespeicherte Sitzung laden? Sie ersetzt die Daten auf diesem Gerät und, wenn Sie angemeldet sind, im Konto.')) return;
+      S = sanitize(o);
+      if (o.week) window.PVWeek.setData(o.week);
+      save();
       $('itemRows').innerHTML = ''; render();
     })
-      .catch(() => alert('Die Datei konnte nicht gelesen werden.'));
+      .catch(() => alert('Das ist keine gespeicherte Sitzung dieser App. Es wurde nichts geändert.'));
     e.target.value = '';
   });
   $('resetBtn').addEventListener('click', () => {
@@ -643,7 +682,7 @@
   });
 
   window.PVApp = {
-    go, toast, save, multi: () => S.multi, step: () => S.step, mode: () => S.mode,
+    go, toast, save, keysFree, watchLabels, multi: () => S.multi, step: () => S.step, mode: () => S.mode,
     // Wochenplanung öffnen (z. B. aus der Erinnerung), auch wenn gerade ein anderer Modus aktiv ist
     showWeek(step) { S.mode = 'week'; go(step); },
     esc, fmt, sgn, rankHtml, legendHtml, matrixHtml, scaleSvg, scaleNote,

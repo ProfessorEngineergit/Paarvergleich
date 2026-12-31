@@ -367,6 +367,8 @@
 
   function renderValues() {
     const box = $('wValues'), w = weights();
+    if (valuesRun) $('wValBox').open = true;
+    $('wTags').hidden = isOver(cur()) || !(w || cur().projects.some(p => p.values.length)); // ohne Gewichtung nicht nötig
     if (valuesRun) {
       const A = valueAnalysis();
       if (A.complete) { valuesRun = false; save(); renderPlan(); return; }
@@ -386,10 +388,12 @@
       return;
     }
     if (!w) {
+      $('wValSum').textContent = 'gewichten (optional)';
       box.innerHTML = `<p class="muted small">Gewichten Sie einmalig die Wertbereiche ${VALUES.map(v => v.n).join(', ')} (höchstens 10 Vergleiche). Ordnen Sie danach jedem Projekt die Wertbereiche zu, auf die es einzahlt: Beim Vergleich der Wichtigkeit zeigt die App dann einen Vorschlag, und das Ergebnis vergleicht Gewichtung und geplante Zeit.</p>
         <button class="primary mini" data-vact="start">Wertbereiche gewichten</button>`;
       return;
     }
+    $('wValSum').textContent = '· ' + VALUES.slice().sort((x, y) => w[y.k] - w[x.k]).map(v => `${v.n} ${pctTxt(w[v.k])}`).join(', ');
     box.innerHTML = valueBarsHtml(w) + `<p><button class="mini" data-vact="restart">Neu gewichten</button></p>`;
   }
   function valueBarsHtml(w) {
@@ -531,7 +535,6 @@
     $('wPlanTitle').textContent = over ? `Letzte Wochenplanung (KW ${kwOf(c)}, abgelaufen)` : 'Aktuelle Wochenplanung';
     updateNotices();
     renderWeekPick();
-    renderValues();
     if (!$('aValues').children.length) $('aValues').innerHTML = valueChecks('aVal', []);
     if (document.activeElement !== $('wHours')) $('wHours').value = c.hours == null ? '' : fmt(c.hours);
     const mine = c.projects.filter(p => p.status === 'open' && (p.ahead || p.carried));
@@ -539,7 +542,7 @@
     const fresh = c.projects.filter(p => p.status === 'open' && !p.ahead && !p.carried);
     const planActs = planned ? ['edit', 'move', 'drop'] : [];
     document.querySelectorAll('#wstep2 .w-new').forEach(el => { el.hidden = over; });
-    $('aAdd').disabled = over;
+    renderValues();
     $('wAheadBox').hidden = !mine.length;
     $('wAhead').innerHTML = mine.map(p => rowHtml(p, planActs)).join('');
     $('wCarriedBox').hidden = !left.length;
@@ -673,7 +676,6 @@
   });
   $('wBack1').addEventListener('click', () => App().go(1));
   $('wToCompare').addEventListener('click', () => {
-    if (!cur().hours && !confirm('Es ist noch keine verfügbare Gesamtzeit eingetragen. Trotzdem fortfahren?')) return;
     App().go(analyses().complete ? 4 : 3);
   });
 
@@ -722,19 +724,20 @@
     const c = cur();
     // Letzte Antwort, deren beide Projekte noch mitzählen (sonst bliebe der Klick ohne Wirkung).
     const ids = new Set(included().map(p => p.id)), at = { imp: c.imp.length, urg: c.urg.length };
-    const order = c.log.length === at.imp + at.urg ? c.log : [...c.imp.map(() => 'imp'), ...c.urg.map(() => 'urg')];
+    const order = c.log.length === at.imp + at.urg ? c.log.slice() : [...c.imp.map(() => 'imp'), ...c.urg.map(() => 'urg')];
     for (let k = order.length - 1; k >= 0; k--) {
       const dim = order[k], a = c[dim][--at[dim]];
       if (!a || !ids.has(a.a) || !ids.has(a.b)) continue;
       c[dim].splice(at[dim], 1);
-      c.log = order.filter((_, i) => i !== k);
-      save(); App().go(3); return;
+      order.splice(k, 1); c.log = order.slice();
+      if (!analyses().complete) break; // sonst folgte sie schon aus den übrigen: noch eine zurück
     }
+    save(); App().go(3);
   }
   $('wUndo').addEventListener('click', undo);
   $('wBack2').addEventListener('click', () => App().go(2));
   document.addEventListener('keydown', e => {
-    if (App().mode() !== 'week' || App().step() !== 3 || /INPUT|TEXTAREA/.test(e.target.tagName)) return;
+    if (App().mode() !== 'week' || App().step() !== 3 || !App().keysFree(e)) return;
     const gb = document.querySelectorAll('#wQuestion .gpick');
     if (gb.length === 6 && /^[1-6]$/.test(e.key)) gb[+e.key - 1].click();
     if (e.key === 'Backspace' || (e.key === 'z' && (e.ctrlKey || e.metaKey))) { e.preventDefault(); undo(); }

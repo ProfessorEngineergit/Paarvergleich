@@ -82,6 +82,8 @@
   }
 
   // ---------- Schritte 2 und 4: Kriterien und Items erfassen ----------
+  // Beim ersten Fokus einrichten: app.js wird erst nach dieser Datei geladen.
+  const once = (id, drop) => e => { e.target.dataset.was = e.target.value; App().watchLabels($(id), drop); };
   function fill(id, ids, values, ph) {
     const box = $(id);
     if (!box.children.length) box.innerHTML = ids.map((l, i) => `<label class="item-row"><span class="ltr">${l}</span><input type="text" maxlength="80" data-i="${i}" placeholder="${ph}"></label>`).join('');
@@ -99,6 +101,21 @@
     if (e.target.dataset.i == null) return;
     M()[key][+e.target.dataset.i] = e.target.value; App().save(); info();
   }));
+  $('mCriteria').addEventListener('focusin', once('mCriteria', i => {
+    const m = M(), n = m.crit.length, c = CRIT[i], had = !!m.per[c];
+    m.crit = m.crit.filter(a => a.a !== c && a.b !== c); delete m.per[c]; m.log = m.log.filter(d => d !== c);
+    return had || m.crit.length < n;
+  }), { once: true });
+  $('mItems').addEventListener('focusin', once('mItems', i => {
+    const m = M(), l = ITEM[i]; let hit = false;
+    Object.keys(m.per).forEach(k => {
+      const rest = m.per[k].filter(a => a.a !== l && a.b !== l);
+      if (rest.length === m.per[k].length) return;
+      hit = true; if (rest.length) m.per[k] = rest; else delete m.per[k];
+    });
+    if (hit) m.log = []; // Reihenfolge passt nicht mehr; Zurücknehmen geht dann kriterienweise
+    return hit;
+  }), { once: true });
   // Antworten zu entfernten Zeilen verwerfen, sonst tauchten sie bei einer neuen Zeile wieder auf.
   function cleanup() {
     const m = M(), c = new Set(criteria().map(x => x.letter)), it = new Set(items().map(x => x.letter));
@@ -167,7 +184,7 @@
   $('mBack4').addEventListener('click', () => App().go(4));
   document.addEventListener('keydown', e => {
     const st = App().step();
-    if (App().mode() !== 'multi' || (st !== 3 && st !== 5) || /INPUT|TEXTAREA/.test(e.target.tagName) || document.querySelector('dialog[open]')) return;
+    if (App().mode() !== 'multi' || (st !== 3 && st !== 5) || !App().keysFree(e)) return;
     const b = document.querySelectorAll(`#mstep${st} .gpick`);
     if (b.length === 6 && /^[1-6]$/.test(e.key)) b[+e.key - 1].click();
     else if (e.key === 'Backspace' || (e.key === 'z' && (e.ctrlKey || e.metaKey))) { e.preventDefault(); if (st === 3) undoWeight(); else undo(); }
