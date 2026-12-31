@@ -15,13 +15,13 @@ for(const now of ['2026-12-23T10:00:00+01:00','2026-12-25T10:00:00+01:00',SUN,'2
  ok(now+' KW52 bleibt, KW53+KW1 geplant',q.cur==='2026-12-21: A/open, B/open'&&q.plan.length===2&&!q.weeks.length&&!h.dlg.length&&!h.errs.length,{q,d:h.dlg,e:h.errs});await h.b.close();}
 // Montag: nichts automatisch, Abschluss uebernimmt
 let h=await L.launch(MON,8102);await h.seed(seed(AB(),{plan:[L.wk('2026-12-28',[L.proj('n','N53',{ahead:true})])]}));let q=await h.st();ok('Montag: nicht automatisch abgeschlossen',q.cur.startsWith('2026-12-21')&&!q.weeks.length,q);
-await h.p.waitForTimeout(900);await h.p.click('[data-cd=go]');await h.p.click('#wNewWeek');await h.p.evaluate(()=>PVApp.go(2));q=await h.st();ok('Montag: Abschluss, Uebernahme + Vorausplanung',q.cur==='2026-12-28: A/open, B/open, N53/open'&&q.weeks.length===1,q);await h.b.close();
+await h.p.waitForTimeout(900);await h.p.click('[data-cd=go]');await h.p.click('#wNewWeek');await h.p.evaluate(()=>PVApp.go(2));q=await h.st();ok('Montag: Abschluss, Uebernahme + Vorausplanung',q.cur==='2026-12-28: A/wait, B/wait, N53/open'&&q.weeks.length===1,q);await h.b.close();
 // Zettel: ein Klick schliesst die abgelaufene Woche ab und zeigt die aktuelle Planung (an jedem Wochentag)
 await Promise.all(['2026-12-28','2026-12-31','2027-01-01','2027-01-03'].map(async d=>{for(const weg of ['dialog','leiste']){const h=await L.launch(d+'T10:00:00+01:00',8102);
  await h.seed(seed(L.wk('2026-12-21',[L.proj('a','A'),L.proj('b','B',{status:'done'})]),{plan:weg==='leiste'?[L.wk('2026-12-28',[L.proj('n','N53',{ahead:true})])]:[]}));
  const alt=await h.p.textContent('#wPlanTitle');await h.p.waitForSelector('#closeDlg[open]');
  if(weg==='dialog')await h.p.click('[data-cd=finish]');else{await h.p.click('#cdX');await h.p.click('#wstep2 [data-wnote=finish]');}
- const q=await h.st(),t=await h.p.textContent('#wPlanTitle');ok('Zettel '+d+' '+weg,alt.startsWith('Letzte Wochenplanung (KW 52')&&await h.p.isVisible('#wstep2')&&t==='Aktuelle Wochenplanung'&&q.angezeigt.startsWith('KW 53')&&q.cur==='2026-12-28: A/open'+(weg==='leiste'?', N53/open':'')&&q.weeks.length===1&&await h.p.isDisabled('#wPrev')&&!h.errs.length,{q,alt,t,e:h.errs});await h.b.close();}}));
+ const q=await h.st(),t=await h.p.textContent('#wPlanTitle');ok('Zettel '+d+' '+weg,alt.startsWith('Letzte Wochenplanung (KW 52')&&await h.p.isVisible('#wstep2')&&t==='Aktuelle Wochenplanung'&&q.angezeigt.startsWith('KW 53')&&q.cur==='2026-12-28: A/wait'+(weg==='leiste'?', N53/open':'')&&q.weeks.length===1&&await h.p.isDisabled('#wPrev')&&!h.errs.length,{q,alt,t,e:h.errs});await h.b.close();}}));
 // Zukunftswoche nicht abschliessbar
 h=await L.launch(SUN,8102);await h.seed(seed(L.wk('2026-12-28',[L.proj('a','A')])));await h.p.evaluate(()=>PVApp.go(5));ok('Zukunftswoche: kein Abschluss-Button',!(await h.p.isVisible('#wNewWeek')),await h.p.textContent('#wCloseText'));await h.b.close();
 // „Zur laufenden Woche“ = heutige Kalenderwoche, egal welcher Tag und welche Planung gespeichert ist

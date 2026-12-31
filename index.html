@@ -226,17 +226,24 @@
     </div>
     <div id="wTotal" class="wtotal"></div>
 
-    <h3>Wertbereiche</h3>
-    <div id="wValues" class="wvalues"></div>
+    <div class="w-new">
+      <h3>Wertbereiche</h3>
+      <div id="wValues" class="wvalues"></div>
+    </div>
 
-    <h3>Für diese Woche bereits geplante Projekte</h3>
-    <div id="wAhead"></div>
+    <div id="wAheadBox">
+      <h3>Für diese Woche bereits geplante Projekte</h3>
+      <div id="wAhead"></div>
+    </div>
 
-    <h3>Nicht erledigte Projekte der letzten Woche</h3>
-    <div id="wCarried"></div>
+    <div id="wCarriedBox">
+      <h3>Nicht erledigte Projekte der letzten Woche</h3>
+      <p class="muted small">Zählen erst mit, wenn Sie sie übernehmen. Was hier stehen bleibt, liegt nächste Woche wieder bereit. <button type="button" class="mini" id="wTakeAll">Alle übernehmen</button></p>
+      <div id="wCarried"></div>
+    </div>
 
-    <h3>Neue Projekte</h3>
-    <div class="wadd">
+    <h3 class="w-new">Neue Projekte</h3>
+    <div class="wadd w-new">
       <input type="text" id="aLabel" maxlength="60" placeholder="Stichwort" aria-label="Stichwort">
       <input type="text" id="aHours" inputmode="decimal" placeholder="Dauer (h)" aria-label="Dauer in Stunden">
       <input type="text" id="aDesc" maxlength="200" placeholder="Kurze Beschreibung (optional)" aria-label="Kurze Beschreibung">
@@ -246,18 +253,18 @@
       </span>
       <button class="primary add" id="aAdd">Hinzufügen</button>
     </div>
-    <div class="avals"><span class="muted small">Zahlt ein auf:</span> <span id="aValues"></span></div>
+    <div class="avals w-new"><span class="muted small">Zahlt ein auf:</span> <span id="aValues"></span></div>
     <p class="err left" id="aErr"></p>
     <div id="wList"></div>
     <div id="wParked"></div>
-    <p class="muted small" id="wInfo"></p>
+    <p class="muted small w-new" id="wInfo"></p>
     <details class="wtrack-d">
       <summary>Tracking-Liste der letzten vier Wochen</summary>
       <div id="wTrack2"></div>
     </details>
     <div class="actions">
       <button class="back" id="wBack1">Zurück</button>
-      <button class="primary go" id="wToCompare">Vergleiche starten</button>
+      <button class="primary go w-new" id="wToCompare">Vergleiche starten</button>
     </div>
   </section>
 
