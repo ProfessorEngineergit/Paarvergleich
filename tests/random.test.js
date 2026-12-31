@@ -9,7 +9,7 @@ async function run(seed){
  let today=day('2026-12-21',seed%7),n=0;const trail=[],added=new Set();
  const h=await L.launch(today+'T14:00:00+01:00',PORT),p=h.p;p.setDefaultTimeout(5000);
  const read=()=>p.evaluate(()=>{const W=JSON.parse(JSON.stringify(PVWeek.data()));return {W,shown:document.querySelector('#wPickBtn').textContent};});
- const where=W=>{const m={};[W.cur,...W.plan].filter(Boolean).forEach(w=>w.projects.forEach(q=>{(m[q.label]=m[q.label]||[]).push(w.start);}));W.backlog.forEach(q=>{(m[q.label]=m[q.label]||[]).push('backlog');});W.weeks.forEach(w=>w.projects.forEach(q=>{if(q.status!=='moved')(m[q.label]=m[q.label]||[]).push('zu '+w.start);}));return m;};
+ const where=W=>{const m={};[W.cur,...W.plan].filter(Boolean).forEach(w=>w.projects.forEach(q=>{(m[q.label]=m[q.label]||[]).push(w.start);}));W.backlog.forEach(q=>{(m[q.label]=m[q.label]||[]).push('backlog');});W.weeks.forEach(w=>w.projects.forEach(q=>{if(q.status!=='moved'&&q.status!=='wait')(m[q.label]=m[q.label]||[]).push('zu '+w.start);}));return m;};
  const shownStart=W=>W.sel||(W.cur&&W.cur.start);
  const need=(c,t)=>{if(!c)throw new Error(t);};
  const quiet=()=>p.evaluate(t=>{PVWeek.data().snooze=t;const c=document.getElementById('closeDlg');if(c.open)c.close();},today); // Erinnerung wegklicken
