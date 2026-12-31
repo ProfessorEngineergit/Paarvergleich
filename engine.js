@@ -1,3 +1,7 @@
+if (typeof document !== 'undefined') {
+  if (window.PVBoot) window.PVBoot.file(13);
+  else if (!/[?&]neu=/.test(location.search)) location.replace(location.pathname + '?neu=' + Date.now()); // ältere Seite zu neuem Programm
+}
 /*
  * Rechenkern für den Paarvergleich.
  *
