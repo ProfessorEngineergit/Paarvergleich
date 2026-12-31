@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Priorisierung – prio.coach</title>
-<meta name="description" content="Bis zu 20 Items per paarweisem Vergleich priorisieren – einzeln, in der Gruppe oder als Wochenplanung, mit möglichst wenigen Fragen und PDF-Auswertung.">
+<meta name="description" content="Bis zu 20 Items per paarweisem Vergleich priorisieren – einzeln oder in der Gruppe, Entscheidungen mit mehreren Kriterien treffen und die Woche planen, mit möglichst wenigen Fragen und PDF-Auswertung.">
 <link rel="stylesheet" href="style.css">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/favicon-32.png" type="image/png" sizes="32x32">
@@ -29,9 +29,9 @@
       </div>
     </div>
     <h1>Priorisierung</h1>
-    <p class="sub">Bis zu 20 Items durch paarweise Vergleiche priorisieren – mit möglichst wenigen Fragen.</p>
+    <p class="sub">Prioritäten, Entscheidungen und die Woche durch paarweise Vergleiche klären – mit möglichst wenigen Fragen.</p>
     <ol class="steps" id="steps">
-      <li data-step="1">Modus</li>
+      <li data-step="1">Kategorie</li>
       <li data-step="2">Items</li>
       <li data-step="3">Vergleiche</li>
       <li data-step="4">Ergebnis</li>
@@ -46,12 +46,21 @@
 
   <!-- Schritt 1: Modus -->
   <section id="step1" class="card step" hidden>
-    <h2>Wer priorisiert?</h2>
-    <p class="muted">Geht es um die Priorisierung durch eine einzelne Person oder durch eine Gruppe?</p>
-    <div class="choice choice3">
+    <h2>Worum geht es?</h2>
+    <div class="choice" role="radiogroup" aria-label="Kategorie">
+      <label class="opt"><input type="radio" name="cat" value="prio"> <span><strong>Priorisieren</strong><br><small>Bis zu 20 Items in eine Reihenfolge bringen, allein oder in der Gruppe.</small></span></label>
+      <label class="opt"><input type="radio" name="cat" value="multi"> <span><strong>Entscheidungen mit mehreren Kriterien</strong><br><small>Optionen anhand gewichteter Kriterien vergleichen und die beste finden.</small></span></label>
+      <label class="opt"><input type="radio" name="cat" value="week"> <span><strong>Wochenplanung</strong><br><small>Berufliche und private Projekte der Woche nach Wichtigkeit und Dringlichkeit priorisieren und während der Woche nachhalten.</small></span></label>
+    </div>
+    <div id="multiOpts" hidden>
+      <p class="muted small">Zuerst werden die Kriterien paarweise nach ihrer Wichtigkeit verglichen, daraus entsteht ihr Gewicht. Danach werden die Optionen je Kriterium verglichen. Das Ergebnis ist eine Rangliste mit dem Beitrag jedes Kriteriums.</p>
+    </div>
+    <div id="prioOpts" hidden>
+    <h3>Wer priorisiert?</h3>
+    <div class="choice choice2" role="radiogroup" aria-label="Wer priorisiert?">
       <label class="opt"><input type="radio" name="mode" value="single"> <span><strong>Einzelperson</strong><br><small>Pro Vergleich wird ein Item gewählt. Es bekommt einen Punkt.</small></span></label>
       <label class="opt"><input type="radio" name="mode" value="group"> <span><strong>Gruppe</strong><br><small>Pro Vergleich wird erfasst, wie viele Personen sich für welches Item entscheiden. Jede Stimme ist ein Punkt.</small></span></label>
-      <label class="opt"><input type="radio" name="mode" value="week"> <span><strong>Wochenplanung</strong><br><small>Berufliche und private Projekte der Woche nach Wichtigkeit und Dringlichkeit priorisieren und während der Woche nachhalten.</small></span></label>
+    </div>
     </div>
     <div id="weekOpts" hidden>
       <p class="muted small">Projekte sind alles, was länger als eine halbe Stunde dauert und selbst disponiert wird. Die Projekte werden in zwei Durchläufen abgestuft verglichen: zuerst nach Wichtigkeit, dann nach Dringlichkeit. Nicht erledigte Projekte und die Tracking-Liste bleiben von Woche zu Woche im Browser gespeichert.</p>
@@ -130,11 +139,62 @@
     </div>
   </section>
 
+  <!-- ===== Entscheidung mit mehreren Kriterien (multi.js) ===== -->
+  <section id="mstep2" class="card step" hidden>
+    <h2>Entscheidung erfassen</h2>
+    <label class="field">Worum geht es? (optional)
+      <input type="text" id="mTitle" maxlength="120" placeholder="z. B. Welches Büro mieten wir?">
+    </label>
+    <h3>Optionen</h3>
+    <p class="muted small">Zwischen welchen Möglichkeiten wird entschieden? 2 bis 10, jeweils mit einem Stichwort.</p>
+    <div id="mOptions" class="items"></div>
+    <h3>Kriterien</h3>
+    <p class="muted small">Woran wird gemessen? 2 bis 8. So formulieren, dass „besser“ eindeutig ist, z. B. „niedrige Kosten“ statt „Kosten“.</p>
+    <div id="mCriteria" class="items"></div>
+    <p class="muted small" id="mInfo"></p>
+    <div class="actions">
+      <button class="back" id="mBack1">Zurück</button>
+      <button class="primary go" id="mStart">Vergleiche starten</button>
+    </div>
+  </section>
+  <section id="mstep3" class="card step" hidden>
+    <div class="progress"><div id="mProgBar"></div></div>
+    <p class="muted small" id="mProgText"></p>
+    <div id="mQuestion"></div>
+    <div class="actions">
+      <button id="mUndo">Letzte Antwort zurücknehmen</button>
+      <button class="back" id="mBack2">Optionen und Kriterien bearbeiten</button>
+    </div>
+  </section>
+  <section id="mstep4" class="step" hidden>
+    <div class="card">
+      <div class="result-head">
+        <h2 id="mResTitle">Ergebnis</h2>
+        <div class="btns">
+          <button class="primary dl" id="mPdf">PDF herunterladen</button>
+          <button class="back" id="mEdit">Bearbeiten</button>
+          <button class="back" id="mBack3">Zu den Vergleichen</button>
+        </div>
+      </div>
+      <div id="mSummary"></div>
+    </div>
+    <div class="card">
+      <h3>Rangliste</h3>
+      <div class="scroll"><table id="mRank" class="rank"></table></div>
+      <p class="muted small">Gesamtwert = Summe aus Kriteriengewicht × Wert der Option bei diesem Kriterium. Alle Optionen zusammen ergeben 100 %.</p>
+    </div>
+    <div class="card">
+      <h3>Beitrag der Kriterien</h3>
+      <p class="muted small">Zelle = Wert der Option bei diesem Kriterium (je Kriterium zusammen 100 %). Hervorgehoben: die beste Option je Kriterium.</p>
+      <div class="scroll"><table id="mTable" class="rank mtable"></table></div>
+    </div>
+  </section>
+
   <!-- ===== Wochenplanung ===== -->
   <!-- W2: Projekte erfassen -->
   <section id="wstep2" class="card step" hidden>
     <div class="wnote" hidden></div>
-    <h2>Aktuelle Wochenplanung <span class="h-sub">(berufliche und private Projekte)</span></h2>
+    <h2><span id="wPlanTitle">Aktuelle Wochenplanung</span> <span class="h-sub">(berufliche und private Projekte)</span></h2>
     <p class="muted">Projekte sind alles, was länger als eine halbe Stunde dauert und selbst disponiert wird.</p>
     <div class="wtop">
       <div class="field">Woche
@@ -323,6 +383,7 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 <script src="engine.js"></script>
 <script src="week.js"></script>
+<script src="multi.js"></script>
 <script src="app.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.118.0/dist/umd/supabase.js"></script>
 <script src="sync.js"></script>

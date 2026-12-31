@@ -623,3 +623,12 @@ button.link.danger { color: var(--t-red); padding-left: 0; }
 .ptag.warn { color: var(--pink); border-color: color-mix(in srgb, var(--pink) 50%, transparent); }
 #closeDlg .ac-choice { margin-top: 14px; }
 #wHistNote:not(:empty) { margin-top: 14px; }
+
+/* ---------- Entscheidungen mit mehreren Kriterien ---------- */
+.choice2 { grid-template-columns: repeat(2, 1fr); }
+@media (max-width: 600px) { .choice2 { grid-template-columns: 1fr; } }
+.mtable td.best { font-weight: 600; background: var(--accent-2); }
+.mtable .mtotal td { font-weight: 600; border-top: 2px solid var(--line); }
+
+/* Kurzmeldungen unter dem Seitenkopf: über den Karten, nicht dahinter */
+.top { z-index: 5; }

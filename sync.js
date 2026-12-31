@@ -24,7 +24,10 @@
 
   // ---------- App installierbar machen (PWA) ----------
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
-    window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(() => { /* ohne Offline-Modus weiter */ }));
+    window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js').then(reg => {
+      // Lange offene Fenster (z. B. installierte App): beim Zurückkehren nach einer neuen Version sehen
+      document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') reg.update().catch(() => { /* offline */ }); });
+    }).catch(() => { /* ohne Offline-Modus weiter */ }));
   }
   let installEvt = null;
   window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; if (dlg.open) render(); });
@@ -125,7 +128,9 @@
     ? Object.fromEntries(Object.keys(v).sort().map(k => [k, canon(v[k])])) : v;
   const content = d => {
     const drop = o => Object.fromEntries(Object.entries(o || {}).filter(([k]) => !VIEW_KEYS.includes(k)));
-    return JSON.stringify(canon({ app: drop(d.app), week: drop(d.week) }));
+    const app = drop(d.app);
+    if (window.PVMulti.isEmpty(app.multi)) delete app.multi; // fehlt in älteren Ständen
+    return JSON.stringify(canon({ app, week: drop(d.week) }));
   };
   const sameData = d => { try { return content(d) === content(snapshot()); } catch (e) { return false; } };
   function failed(error) {

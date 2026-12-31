@@ -5,7 +5,7 @@
   const KEY = 'paarvergleich-v1';
   const $ = id => document.getElementById(id);
 
-  const fresh = () => ({ step: 1, mode: null, base: null, groupSize: 5, fast: false, graded: true, title: '', labels: Array(20).fill(''), answers: [] });
+  const fresh = () => ({ step: 1, mode: null, base: null, groupSize: 5, fast: false, graded: true, title: '', labels: Array(20).fill(''), answers: [], multi: window.PVMulti.blank() });
   let S = load() || fresh();
 
   function load() {
@@ -23,9 +23,9 @@
     const s = fresh();
     if (!o || typeof o !== 'object') return s;
     s.step = [1, 2, 3, 4, 5, 6].includes(o.step) ? o.step : 1;
-    s.mode = ['single', 'group', 'week'].includes(o.mode) ? o.mode : null;
+    s.mode = ['single', 'group', 'week', 'multi'].includes(o.mode) ? o.mode : null;
     // base = zuletzt gewählter Modus für den Paarvergleich (Einzelperson/Gruppe); die Wochenplanung hat eigene Daten.
-    s.base = o.base === 'single' || o.base === 'group' ? o.base : (s.mode === 'week' ? null : s.mode);
+    s.base = o.base === 'single' || o.base === 'group' ? o.base : (s.mode === 'week' || s.mode === 'multi' ? null : s.mode);
     if (s.step >= 5 && s.mode !== 'week') s.step = 4;
     s.groupSize = Math.max(2, Math.min(500, parseInt(o.groupSize, 10) || 5));
     s.fast = !!o.fast;
@@ -35,6 +35,7 @@
     if (Array.isArray(o.labels)) for (let i = 0; i < 20; i++) s.labels[i] = typeof o.labels[i] === 'string' ? o.labels[i].slice(0, 80) : '';
     if (Array.isArray(o.answers)) s.answers = o.answers.filter(a => a && LETTERS.includes(a.a) && LETTERS.includes(a.b) && Number.isInteger(a.x))
       .map(a => ({ a: a.a, b: a.b, x: a.x, ...([1, 2, 3].includes(a.g) ? { g: a.g } : {}) }));
+    s.multi = window.PVMulti.sanitize(o.multi);
     if (!s.mode && s.step > 1) s.step = 1;
     return s;
   }
@@ -52,6 +53,7 @@
     if (n === 1) return null;
     if (!S.mode) return 'Bitte zuerst einen Modus wählen.';
     if (S.mode === 'week') return window.PVWeek.block(n);
+    if (S.mode === 'multi') return window.PVMulti.block(n);
     if (n > 4) return 'Diesen Schritt gibt es nur in der Wochenplanung.';
     if (n === 2) return null;
     if (items().length < 2) return 'Bitte zuerst unter „Items“ mindestens zwei Items erfassen.';
@@ -62,7 +64,7 @@
   // Hinweis, wenn ein Schritt erreichbar ist, aber nichts mehr zu tun hat.
   function stepNote(n) {
     if (n !== 3 || !S.mode) return null;
-    const done = S.mode === 'week' ? window.PVWeek.complete() : analysis().complete;
+    const done = S.mode === 'week' ? window.PVWeek.complete() : S.mode === 'multi' ? window.PVMulti.complete() : analysis().complete;
     return done ? 'Alle Vergleiche sind beantwortet. Zum Korrigieren im Ergebnis „Zu den Vergleichen“ wählen.' : null;
   }
   let toastT = null;
@@ -92,15 +94,15 @@
 
   function go(step) { S.step = step; save(); render(); window.scrollTo(0, 0); }
 
-  const STEP_NAMES = { std: ['Modus', 'Items', 'Vergleiche', 'Ergebnis'], week: ['Modus', 'Projekte', 'Vergleiche', 'Ergebnis', 'Projektstand', 'Verlauf'] };
+  const STEP_NAMES = { std: ['Kategorie', 'Items', 'Vergleiche', 'Ergebnis'], multi: ['Kategorie', 'Optionen', 'Vergleiche', 'Ergebnis'], week: ['Kategorie', 'Projekte', 'Vergleiche', 'Ergebnis', 'Projektstand', 'Verlauf'] };
   function render() {
-    const wk = S.mode === 'week';
-    const sid = (wk && S.step > 1 ? 'wstep' : 'step') + S.step;
+    const wk = S.mode === 'week', mu = S.mode === 'multi';
+    const sid = (S.step === 1 ? 'step' : wk ? 'wstep' : mu ? 'mstep' : 'step') + S.step;
     // Hintergrund-Lichtpunkt wandert je Schritt an eine andere Stelle (siehe style.css).
     document.body.dataset.step = S.step;
     document.body.dataset.mode = S.mode || '';
     document.querySelectorAll('.step').forEach(el => { el.hidden = el.id !== sid; });
-    const names = STEP_NAMES[wk ? 'week' : 'std'];
+    const names = STEP_NAMES[wk ? 'week' : mu ? 'multi' : 'std'];
     document.querySelectorAll('#steps li').forEach(li => {
       const n = +li.dataset.step;
       const locked = n !== S.step && !!stepBlock(n);
@@ -116,6 +118,7 @@
     });
     if (S.step === 1) { renderStep1(); return; }
     if (wk) { window.PVWeek.render(S.step); return; }
+    if (mu) { window.PVMulti.render(S.step); return; }
     if (S.step === 2) renderStep2();
     if (S.step === 3) renderStep3();
     if (S.step === 4) renderStep4();
@@ -124,11 +127,15 @@
   // ---------- Schritt 1 ----------
   function renderStep1() {
     document.querySelectorAll('input[name=mode]').forEach(r => { r.checked = r.value === S.mode; });
+    const prio = S.mode === 'single' || S.mode === 'group', cat = prio ? 'prio' : S.mode;
+    document.querySelectorAll('input[name=cat]').forEach(r => { r.checked = r.value === cat; });
+    $('prioOpts').hidden = !prio;
+    $('multiOpts').hidden = S.mode !== 'multi';
     $('groupOpts').hidden = S.mode !== 'group';
     $('singleOpts').hidden = S.mode !== 'single';
     $('weekOpts').hidden = S.mode !== 'week';
-    $('titleField').hidden = S.mode === 'week';
-    $('toStep2').textContent = S.mode === 'week' ? 'Weiter zu den Projekten' : 'Weiter zu den Items';
+    $('titleField').hidden = !prio;
+    $('toStep2').textContent = S.mode === 'week' ? 'Weiter zu den Projekten' : S.mode === 'multi' ? 'Weiter zu den Optionen' : S.mode ? 'Weiter zu den Items' : 'Weiter';
     $('graded').checked = S.graded;
     $('groupSize').value = S.groupSize;
     $('fastMode').checked = S.fast;
@@ -149,7 +156,12 @@
     }
     save(); render();
   }
-  document.querySelectorAll('input[name=mode]').forEach(r => r.addEventListener('change', () => settingsChange(() => { S.mode = r.value; if (r.value !== 'week') S.base = r.value; })));
+  document.querySelectorAll('input[name=mode]').forEach(r => r.addEventListener('change', () => settingsChange(() => { S.mode = r.value; S.base = r.value; })));
+  // Jede Kategorie hat eigene Daten; ein Wechsel verwirft nichts.
+  document.querySelectorAll('input[name=cat]').forEach(r => r.addEventListener('change', () => {
+    if (r.value === 'prio') { S.mode = S.base = S.base || 'single'; } else S.mode = r.value;
+    save(); render();
+  }));
   $('groupSize').addEventListener('change', e => settingsChange(() => { S.groupSize = Math.max(2, Math.min(500, parseInt(e.target.value, 10) || 2)); }));
   $('fastMode').addEventListener('change', e => settingsChange(() => { S.fast = e.target.checked; }));
   $('graded').addEventListener('change', e => settingsChange(() => { S.graded = e.target.checked; }));
@@ -609,8 +621,11 @@
   });
   $('resetBtn').addEventListener('click', () => {
     if (S.mode === 'week') { if (window.PVWeek.reset()) go(2); return; }
-    if (!confirm('Alle Eingaben löschen und neu beginnen?')) return;
-    S = fresh(); save(); $('itemRows').innerHTML = ''; render();
+    const mu = S.mode === 'multi';
+    if (!confirm(mu ? 'Diese Entscheidung löschen und neu beginnen?' : 'Alle Eingaben löschen und neu beginnen?')) return;
+    if (mu) { S.multi = window.PVMulti.blank(); go(2); return; }
+    const multi = S.multi;
+    S = fresh(); S.multi = multi; save(); $('itemRows').innerHTML = ''; render();
   });
 
   // Kleine Klick-Animation für Pfeil-, Plus- und Download-Buttons.
@@ -622,7 +637,7 @@
   });
 
   window.PVApp = {
-    go, step: () => S.step, mode: () => S.mode,
+    go, toast, save, multi: () => S.multi, step: () => S.step, mode: () => S.mode,
     // Wochenplanung öffnen (z. B. aus der Erinnerung), auch wenn gerade ein anderer Modus aktiv ist
     showWeek(step) { S.mode = 'week'; go(step); },
     esc, fmt, sgn, rankHtml, legendHtml, matrixHtml, scaleSvg, scaleNote,
@@ -634,7 +649,7 @@
       try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { /* ohne Speicher */ }
       $('itemRows').innerHTML = ''; render();
     },
-    isEmpty: () => !S.mode && !S.answers.length && !S.labels.some(l => l.trim()),
+    isEmpty: () => !S.mode && !S.answers.length && !S.labels.some(l => l.trim()) && window.PVMulti.isEmpty(S.multi),
     pvCounts: () => ({ items: items().length, answers: S.answers.length, mode: S.mode }),
   };
   render();

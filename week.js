@@ -178,6 +178,8 @@
     // Neue Woche: nie in oder vor einer bereits abgeschlossenen Woche beginnen.
     let st = defaultStart();
     const last = W.weeks.length ? mondayIso(W.weeks[0].start) : null;
+    // Nach dem Abschluss einer abgelaufenen Woche geht es mit der heutigen weiter, auch freitags bis sonntags.
+    if (last && last < thisMonday()) st = thisMonday();
     if (last && st <= last) st = iso(shiftDays(last, 7));
     return st;
   }
@@ -510,7 +512,8 @@
 
   // ---------- Schritt W2: Projekte erfassen ----------
   function renderPlan() {
-    const c = cur();
+    const c = cur(), over = isOver(c);
+    $('wPlanTitle').textContent = over ? `Letzte Wochenplanung (KW ${kwOf(c)}, abgelaufen)` : 'Aktuelle Wochenplanung';
     updateNotices();
     renderWeekPick();
     renderValues();
@@ -900,6 +903,7 @@
     if (!c || viewing || cur() !== c || notBegun(c)) return;
     const carry = c.projects.filter(p => p.status === 'open' || p.status === 'moved').length;
     if (!confirm(`${weekLabel(c.start)} abschließen?\n\n${isOver(c) ? '' : 'Die Woche ist noch nicht vorbei. '}Sie wird im Verlauf gespeichert und lässt sich danach weiter bearbeiten. ${carry} offene bzw. verschobene Projekte werden in die nächste Woche übernommen.`)) return;
+    if (isOver(c)) { finishWeek(); return; }
     const snap = closeWeek();
     justClosed = snap ? snap.closedAt : null;
     App().go(6);
@@ -922,6 +926,15 @@
     W.cur = null; W.sel = null; W.snooze = null; viewing = null; editId = null;
     save();
     return snap;
+  }
+
+  // Abgelaufene Woche abschließen und direkt die Planung der heutigen Woche zeigen.
+  const FINISH = 'Letzte Woche abschließen und aktuelle Wochenplanung anzeigen';
+  function finishWeek() {
+    if (!overdueWeek()) return;
+    const kw = kwOf(W.cur);
+    closeWeek(); goLive(); App().showWeek(2);
+    App().toast(`KW ${kw} ist abgeschlossen und im Verlauf gespeichert.`);
   }
 
   // Zu früh abgeschlossen: Woche aus dem Verlauf zurückholen. Gegenstück zu closeWeek().
@@ -1153,7 +1166,7 @@
   function noteHtml() {
     if (viewing) return `<span><b>KW ${kwOf(viewing)}</b> ist abgeschlossen und lässt sich weiter bearbeiten. Änderungen werden direkt gespeichert.</span>${isOver(viewing) ? '' : '<button type="button" class="mini" data-wnote="reopen">Woche wieder öffnen</button>'}<button type="button" class="mini" data-wnote="live">${liveLabel()}</button>`;
     const o = overdueWeek();
-    if (o) return `<span><b>KW ${kwOf(o)}</b> ist vorbei. Bitte schließen Sie die Woche ab, damit sie im Verlauf gespeichert wird.</span><button type="button" class="mini primary go" data-wnote="close">Woche abschließen</button>`;
+    if (o) return `<span><b>KW ${kwOf(o)}</b> ist vorbei. Bitte schließen Sie die Woche ab, damit sie im Verlauf gespeichert wird. Offene Projekte werden übernommen.</span><button type="button" class="mini primary go" data-wnote="finish">${FINISH}</button><button type="button" class="mini" data-wnote="close">Stand prüfen</button>`;
     const c = peek();
     if (c && notBegun(c)) return `<span>Sie planen <b>KW ${kwOf(c)}</b> im Voraus.</span>${liveClosed() && c === W.cur ? '' : `<button type="button" class="mini" data-wnote="live">${liveLabel()}</button>`}`;
     return '';
@@ -1166,6 +1179,7 @@
     const b = e.target.closest('[data-wnote]');
     if (!b) return;
     if (b.dataset.wnote === 'reopen') { if (viewing) { reopenWeek(viewing); App().go(2); } return; }
+    if (b.dataset.wnote === 'finish') { finishWeek(); return; }
     if (b.dataset.wnote === 'live') {
       goLive();
       const st = App().step();
@@ -1238,9 +1252,9 @@
     const st = weekStats(w);
     $('cdBody').innerHTML = `
       <p><b>${weekLabel(w.start)}</b> ist vorbei.</p>
-      <p>Prüfen Sie kurz den Stand: Was ist erledigt, was wird verschoben? Danach schließen Sie die Woche selbst ab. Erst dann wird sie im Verlauf gespeichert. Vorher ändert sich nichts automatisch.</p>
-      <p class="muted small">${st.count} Projekte, davon ${st.done + st.more} erledigt und ${st.open} noch offen.</p>
-      <div class="ac-choice"><button type="button" class="primary go" data-cd="go">Stand prüfen</button><button type="button" data-cd="later">Später erinnern</button></div>`;
+      <p>${st.done + st.more} von ${st.count} Projekten sind erledigt. ${st.open + st.moved ? `${st.open + st.moved} offene bzw. verschobene werden in die aktuelle Woche übernommen.` : 'Es ist nichts mehr offen.'}</p>
+      <p class="muted small">Ist noch etwas erledigt, das hier fehlt? Dann zuerst den Stand prüfen.</p>
+      <div class="ac-choice"><button type="button" class="primary go" data-cd="finish">${FINISH}</button><button type="button" data-cd="go">Stand prüfen</button></div>`;
     cd.showModal();
   }
   function checkClose() {
@@ -1254,6 +1268,7 @@
     const b = e.target.closest('[data-cd]');
     if (!b) return;
     snoozeToday(); cd.close(); // heute nicht erneut fragen, auch wenn der Abschluss noch ansteht
+    if (b.dataset.cd === 'finish') finishWeek();
     if (b.dataset.cd === 'go') { viewing = null; W.sel = null; App().showWeek(5); }
   });
   $('cdX').addEventListener('click', () => { snoozeToday(); cd.close(); });
