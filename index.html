@@ -226,10 +226,10 @@
     </div>
     <div id="wTotal" class="wtotal"></div>
 
-    <div class="w-new">
-      <h3>Wertbereiche</h3>
+    <details class="wtrack-d w-new" id="wValBox">
+      <summary>Wertbereiche <span id="wValSum"></span></summary>
       <div id="wValues" class="wvalues"></div>
-    </div>
+    </details>
 
     <div id="wAheadBox">
       <h3>Für diese Woche bereits geplante Projekte</h3>
@@ -253,7 +253,7 @@
       </span>
       <button class="primary add" id="aAdd">Hinzufügen</button>
     </div>
-    <div class="avals w-new"><span class="muted small">Zahlt ein auf:</span> <span id="aValues"></span></div>
+    <div class="avals w-new" id="wTags"><span class="muted small">Zahlt ein auf:</span> <span id="aValues"></span></div>
     <p class="err left" id="aErr"></p>
     <div id="wList"></div>
     <div id="wParked"></div>

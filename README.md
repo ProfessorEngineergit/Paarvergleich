@@ -37,7 +37,7 @@ Projekte, die nach abgeschlossenen Vergleichen erledigt werden, bleiben in der B
 ## Konto, Synchronisierung und Kurse (prio.coach)
 - **Ohne Konto** funktioniert alles wie bisher, nur auf dem eigenen Gerät.
 - **Anmeldung ohne Passwort:** E-Mail eingeben, Code aus der Mail eintippen. Das Konto wird dabei angelegt, die E-Mail ist damit bestätigt.
-- **Synchronisierung:** Die App speichert sofort lokal und überträgt im Hintergrund ins Konto (Supabase, Region Frankfurt). Gewinnt der zuletzt bearbeitete Stand. Liegen bei der ersten Anmeldung auf einem Gerät abweichende Daten vor, fragt die App, welche gelten.
+- **Synchronisierung:** Die App speichert sofort lokal und überträgt inhaltliche Änderungen im Hintergrund ins Konto (Supabase, Region Frankfurt); Blättern zählt nicht als Änderung. Vor dem Speichern prüft sie, ob ein anderes Gerät inzwischen gespeichert hat: Hat nur das andere Gerät etwas geändert, wird dessen Stand übernommen; haben beide etwas geändert, fragt die App, welche Daten gelten.
 - **Nach der Anmeldung** geht es direkt in die App. Kurse und Freigaben liegen eingeklappt unter „Konto → Daten freigeben“.
 - **Kurse:** Coaches legen unter „Konto → Eigene Kurse“ einen Kurs an und geben den Code (`PRIO-XXXX`) weiter. Beitritt und Teilen sind getrennt: Man kann ohne Teilen beitreten und das Teilen je Kurs jederzeit ein- und ausschalten. Nur bei eingeschaltetem Teilen werden Kennzahlen übertragen (Anzahl Projekte, geplante/verfügbare Stunden, erledigt, mit mehr Zeit, Verschiebungen, Anteil privat, Vergleiche). Projektnamen, Beschreibungen und Priorisierungen sieht die Kursleitung nicht; das erzwingt die Datenbank per Row Level Security.
 - **Installierbar (PWA):** Manifest, Symbole und Service Worker; startet vom Startbildschirm und offline.

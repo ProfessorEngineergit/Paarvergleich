@@ -23,3 +23,4 @@ jobs:
       - run: node tests/multi.test.js
       - run: node tests/drop.test.js
       - run: node tests/carry.test.js
+      - run: node tests/flows.test.js

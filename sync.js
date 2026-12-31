@@ -64,6 +64,12 @@
 
   if (meta.schema !== SCHEMA) { meta.schema = SCHEMA; if (!meta.dirty) delete meta.remoteAt; saveMeta(); }
 
+  // Fingerabdruck des Inhalts beim letzten Abgleich. Nur echte Änderungen gelten als ungespeichert;
+  // ein Klick auf einen Reiter darf keinen alten Stand ins Konto schreiben.
+  const print = () => { let a = 5381, b = 52711; const s = content(snapshot()); for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); a = a * 33 ^ c; b = b * 31 ^ c; } return (a >>> 0).toString(36) + (b >>> 0).toString(36); };
+  const changed = () => !!meta.dirty || (!!meta.base && print() !== meta.base);
+  const foreign = at => Date.parse(at) !== Date.parse(meta.remoteAt || 0); // von einem anderen Gerät geschrieben
+
   const snapshot = () => ({ v: 1, app: window.PVApp.getState(), week: window.PVWeek.data() });
   const localEmpty = () => window.PVApp.isEmpty() && window.PVWeek.isEmpty();
   function apply(data) {
@@ -76,23 +82,45 @@
 
   // ---------- Synchronisierung ----------
   function touch() {
-    if (applying || !user || !sb) return;
+    if (applying || !sb || (!user && !meta.uid) || !(meta.base ? changed() : true)) return;
     meta.dirty = true; saveMeta();
+    if (!user) return; // Sitzung wird noch wiederhergestellt; danach gleicht pull() ab
     setStatus('saving');
-    clearTimeout(pushT);
-    pushT = setTimeout(push, 1200);
+    later();
   }
-  async function push() {
+  function later() { clearTimeout(pushT); pushT = setTimeout(push, 1200); }
+  let pushing = false;
+  async function push(force) {
     // Solange offen ist, ob Konto- oder Gerätedaten gelten, nichts überschreiben.
     if (!user || !sb || mergeRemote) return;
     clearTimeout(pushT);
-    const { data, error } = await sb.from('user_state')
-      .upsert({ user_id: user.id, data: snapshot(), updated_at: new Date().toISOString() })
-      .select('updated_at').single();
-    if (error) { failed(error); return; }
-    meta.uid = user.id; meta.dirty = false; meta.remoteAt = data.updated_at; saveMeta();
-    lastSaved = new Date(); setStatus('saved');
-    if (sharing()) pushStats();
+    if (pushing) { later(); return; }
+    pushing = true;
+    try {
+      const uid = user.id;
+      if (force !== true) {
+        // Hat inzwischen ein anderes Gerät gespeichert? Dann nicht blind überschreiben.
+        const { data: row, error: e } = await sb.from('user_state').select('data, updated_at').eq('user_id', uid).maybeSingle();
+        if (e) { failed(e); return; }
+        if (row && foreign(row.updated_at)) { settle(row); return; }
+      }
+      const sent = print();
+      const { data, error } = await sb.from('user_state')
+        .upsert({ user_id: uid, data: snapshot(), updated_at: new Date().toISOString() })
+        .select('updated_at').single();
+      if (error) { failed(error); return; }
+      meta.uid = uid; meta.base = sent; meta.dirty = print() !== sent; meta.remoteAt = data.updated_at; saveMeta();
+      lastSaved = new Date();
+      if (meta.dirty) { later(); return; } // währenddessen weiter bearbeitet
+      setStatus('saved');
+      if (sharing()) pushStats();
+    } finally { pushing = false; }
+  }
+  // Das Konto hat einen anderen Stand als beim letzten Abgleich.
+  function settle(row) {
+    if (sameData(row.data)) { meta.uid = user.id; meta.dirty = false; meta.base = print(); meta.remoteAt = row.updated_at; saveMeta(); setStatus('saved'); }
+    else if (!changed()) adopt(row);
+    else { mergeRemote = row; view = 'merge'; open(); }
   }
   // Kennzahlen werden nur übertragen, solange mindestens ein Kurs das Teilen erlaubt.
   const sharing = () => courses.member.some(m => m.share);
@@ -112,8 +140,8 @@
       mergeRemote = data; view = 'merge'; open(); return;
     }
     if (mergeRemote) return;
-    if (meta.dirty) return push(); // ungespeicherte Änderungen dieses Geräts sind die neuesten
-    if (Date.parse(data.updated_at) > Date.parse(meta.remoteAt || 0)) adopt(data);
+    if (foreign(data.updated_at)) settle(data);
+    else if (changed()) return push();
     else { lastSaved = lastSaved || new Date(data.updated_at); setStatus('saved'); }
   }
   function adopt(row) {
@@ -121,10 +149,14 @@
     // dann die hiesigen behalten und wieder ins Konto schreiben, statt sie zu löschen.
     const local = window.PVApp.getState().multi, d = row.data;
     const keep = !!(d && d.app && !('multi' in d.app) && !window.PVMulti.isEmpty(local));
-    apply(keep ? { ...d, app: { ...d.app, multi: local } } : d);
-    meta.uid = user.id; meta.dirty = false; meta.remoteAt = row.updated_at; saveMeta();
+    // Auf einem schon verbundenen Gerät bleibt man, wo man gerade ist.
+    const here = window.PVApp.getState(), stay = meta.uid === user.id && (here.mode === 'week' || here.mode === 'multi') && d && d.app;
+    const app = d && d.app && { ...d.app, ...(keep ? { multi: local } : {}), ...(stay ? { mode: here.mode, step: here.step } : {}) };
+    apply({ ...d, app, week: stay && d.week ? { ...d.week, sel: window.PVWeek.data().sel } : d && d.week });
+    meta.base = print();
+    meta.uid = user.id; meta.dirty = keep; meta.remoteAt = row.updated_at; saveMeta();
     lastSaved = new Date(row.updated_at); setStatus('saved');
-    if (keep) touch();
+    if (keep) later();
   }
   // Inhalte vergleichen: Die Datenbank (jsonb) sortiert Schlüssel um, daher unabhängig von der Reihenfolge.
   // Welcher Schritt oder welche Woche gerade offen ist, zählt nicht als Unterschied.
@@ -133,9 +165,14 @@
     ? Object.fromEntries(Object.keys(v).sort().map(k => [k, canon(v[k])])) : v;
   const content = d => {
     const drop = o => Object.fromEntries(Object.entries(o || {}).filter(([k]) => !VIEW_KEYS.includes(k)));
-    const app = drop(d.app);
+    const app = drop(d.app), week = drop(d.week);
+    // Automatisch angelegte leere Wochen sind keine Änderung.
+    const own = w => w && (w.hours != null || (w.projects || []).some(p => p.status !== 'wait'));
+    week.plan = (week.plan || []).filter(own);
+    if (week.cur && !own(week.cur)) { week.backlog = (week.backlog || []).concat(week.cur.projects || []); week.cur = null; }
+    week.backlog = (week.backlog || []).map(p => ({ id: p.id, label: p.label, hours: p.hours, desc: p.desc, kind: p.kind, shifts: p.shifts, values: p.values }));
     if (window.PVMulti.isEmpty(app.multi)) delete app.multi; // fehlt in älteren Ständen
-    return JSON.stringify(canon({ app, week: drop(d.week) }));
+    return JSON.stringify(canon({ app, week }));
   };
   const sameData = d => { try { return content(d) === content(snapshot()); } catch (e) { return false; } };
   function failed(error) {
@@ -145,8 +182,8 @@
   }
   function setStatus(s) { status = s; updateButton(); if (dlg.open && view === 'main') renderStatusLine(); }
 
-  window.addEventListener('online', () => { if (user) (meta.dirty ? push() : pull()); });
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && user) (meta.dirty ? push() : pull()); });
+  window.addEventListener('online', () => { if (user) pull(); });
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && user) pull(); });
   window.addEventListener('pagehide', () => { if (user && meta.dirty) push(); });
 
   // ---------- Anmeldung ----------
@@ -167,7 +204,7 @@
       await loadCourses();
       await pull();
     } else {
-      courses = { own: [], member: [], counts: {} }; dash = null; status = 'idle';
+      courses = { own: [], member: [], counts: {} }; dash = null; status = 'idle'; mergeRemote = null;
     }
     if (dlg.open) render();
   }
@@ -448,7 +485,7 @@
     if (a === 'resend') sendCode(pendingEmail);
     else if (a === 'otherMail') { view = 'main'; note = ''; render(); }
     else if (a === 'useRemote') { adopt(mergeRemote); mergeRemote = null; view = 'main'; say('Daten aus dem Konto geladen.'); }
-    else if (a === 'useLocal') { mergeRemote = null; view = 'main'; meta.uid = user.id; meta.dirty = true; saveMeta(); await push(); say('Daten dieses Geräts ins Konto übernommen.'); }
+    else if (a === 'useLocal') { mergeRemote = null; view = 'main'; meta.uid = user.id; meta.dirty = true; saveMeta(); await push(true); say('Daten dieses Geräts ins Konto übernommen.'); }
     else if (a === 'copy') { try { await navigator.clipboard.writeText(b.dataset.code); say(`Code ${b.dataset.code} kopiert.`); } catch (err) { say(`Code: ${b.dataset.code}`); } }
     else if (a === 'dash') openDash(b.dataset.id);
     else if (a === 'back') { view = 'main'; dash = null; render(); }
@@ -457,13 +494,15 @@
     else if (a === 'install' && installEvt) { installEvt.prompt(); installEvt = null; render(); }
     else if (a === 'logout' || a === 'logoutWipe') {
       if (a === 'logoutWipe' && !confirm('Abmelden und alle Daten auf diesem Gerät löschen? Im Konto bleiben sie erhalten.')) return;
-      if (meta.dirty) await push();
+      if (changed()) await push();
+      if (mergeRemote) return; // erst entscheiden, welche Daten gelten
+      if (changed() && !confirm('Die letzten Änderungen sind noch nicht im Konto gespeichert (keine Verbindung?). Trotzdem abmelden?')) return;
       await sb.auth.signOut();
       if (a === 'logoutWipe') {
         ['paarvergleich-v1', 'wochenplanung-v1', META_KEY].forEach(k => { try { localStorage.removeItem(k); } catch (err) { /* egal */ } });
         location.reload(); return;
       }
-      delete meta.uid; meta.dirty = false; saveMeta();
+      delete meta.uid; delete meta.base; meta.dirty = false; saveMeta();
       view = 'main'; say('Abgemeldet. Die Daten bleiben auf diesem Gerät.');
     }
     else if (a === 'delete') {
@@ -472,11 +511,12 @@
       const { error } = await sb.rpc('delete_my_account');
       if (error) { say('Löschen fehlgeschlagen: ' + error.message, true); return; }
       await sb.auth.signOut();
-      delete meta.uid; meta.dirty = false; saveMeta();
+      delete meta.uid; delete meta.base; meta.dirty = false; saveMeta();
       view = 'main'; say('Konto gelöscht. Die Daten auf diesem Gerät sind noch da; „Neu beginnen“ entfernt sie.');
     }
   });
 
+  if (meta.uid && !meta.base && !meta.dirty) { meta.base = print(); saveMeta(); } // Umstieg
   updateButton();
   window.PVSync = { touch, push, pull, isSignedIn: () => !!user };
 })();
