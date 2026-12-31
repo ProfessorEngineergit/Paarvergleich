@@ -236,11 +236,12 @@
   // wie cur(), legt aber keine neue Woche an
   const peek = () => viewing || (W.sel && findOpen(W.sel)) || W.cur;
   const active = () => cur().projects.filter(p => p.status === 'open');
-  const included = () => cur().projects.filter(p => p.status === 'open' || p.keep);
+  // Gestrichene Projekte zählen nirgends mit: nicht in Vergleichen, Median und Matrix, nicht in der Planung.
+  const included = () => cur().projects.filter(p => p.status !== 'dropped' && (p.status === 'open' || p.keep));
   const sumHours = list => Math.round(list.reduce((s, p) => s + (p.hours || 0), 0) * 10) / 10;
-  // Projekte, die zur Planung einer (abgeschlossenen) Woche gehörten. Vorab verschobene oder
-  // gestrichene Projekte ohne Vergleich zählen nicht dazu.
-  const plannedOf = w => w.projects.filter(p => p.keep || p.status === 'open' || p.status === 'done' || p.status === 'more');
+  // Projekte, die zur Planung einer (abgeschlossenen) Woche gehörten. Gestrichene und
+  // vorab (ohne Vergleich) verschobene Projekte zählen nicht dazu.
+  const plannedOf = w => w.projects.filter(p => p.status !== 'dropped' && (p.keep || p.status === 'open' || p.status === 'done' || p.status === 'more'));
   const shown = () => viewing ? included() : active();
   const inShown = r => viewing ? true : r.p.status === 'open';
 
@@ -290,7 +291,9 @@
     inc.forEach((p, k) => { letter[p.id] = k < ABC.length ? ABC[k] : String(k + 1); });
     const items = inc.map(p => ({ letter: letter[p.id], label: p.label }));
     if (inc.length < 2) return { inc, letter, imp: null, urg: null, complete: false };
-    const conv = list => list.map(a => ({ a: letter[a.a], b: letter[a.b], x: a.x, g: a.g })).filter(a => a.a && a.b);
+    // Antworten zu herausgenommenen Projekten: entfernen, die Schlüsse daraus behalten.
+    const out = c.projects.filter(p => !inc.includes(p)).map(p => p.id);
+    const conv = list => PV.without(list, out).map(a => ({ a: letter[a.a], b: letter[a.b], x: a.x, g: a.g, derived: a.derived })).filter(a => a.a && a.b);
     const imp = PV.analyze(items, conv(c.imp), 1, false, true);
     const urg = PV.analyze(items, conv(c.urg), 1, false, true);
     return { inc, letter, imp, urg, complete: imp.complete && urg.complete };
@@ -695,10 +698,16 @@
   }
   function undo() {
     const c = cur();
-    let dim = c.log.pop();
-    if (!dim || !c[dim].length) dim = c.urg.length ? 'urg' : c.imp.length ? 'imp' : null;
-    if (!dim) return;
-    c[dim].pop(); save(); App().go(3);
+    // Letzte Antwort, deren beide Projekte noch mitzählen (sonst bliebe der Klick ohne Wirkung).
+    const ids = new Set(included().map(p => p.id)), at = { imp: c.imp.length, urg: c.urg.length };
+    const order = c.log.length === at.imp + at.urg ? c.log : [...c.imp.map(() => 'imp'), ...c.urg.map(() => 'urg')];
+    for (let k = order.length - 1; k >= 0; k--) {
+      const dim = order[k], a = c[dim][--at[dim]];
+      if (!a || !ids.has(a.a) || !ids.has(a.b)) continue;
+      c[dim].splice(at[dim], 1);
+      c.log = order.filter((_, i) => i !== k);
+      save(); App().go(3); return;
+    }
   }
   $('wUndo').addEventListener('click', undo);
   $('wBack2').addEventListener('click', () => App().go(2));
@@ -747,7 +756,7 @@
       $('wGroups').innerHTML = flatHtml(list, () => ['edit'], p => closedNote(p, c));
     }
     $('wParked4').innerHTML = v
-      ? parkedHtml('Vorab aussortiert (nicht Teil der Planung)', c.projects.filter(p => !list.includes(p)), () => [], p => closedNote(p, c))
+      ? parkedHtml('Gestrichen oder vorab aussortiert (nicht Teil der Planung)', c.projects.filter(p => !list.includes(p)), () => [], p => closedNote(p, c))
       : parkedHtml('Verschoben oder gestrichen', c.projects.filter(p => p.status === 'moved' || p.status === 'dropped'), ['restore']);
   }
   function detail(el, A) {
@@ -867,7 +876,7 @@
         kpi(fmtH(plH), 'geplant', 'tot-' + totalClass(plH)) + kpi(fmtH(c.hours), 'verfügbar');
       main = '<p class="muted small">Der Stand lässt sich weiter ändern. Projekte, die in eine spätere Woche übernommen wurden, bearbeiten Sie dort.</p>' +
         (full ? groupsHtml(cls, acts, { all: true, note }) : flatHtml(pl, acts, note));
-      parked = parkedHtml('Vorab aussortiert (nicht Teil der Planung)', c.projects.filter(p => !pl.includes(p)), acts, note);
+      parked = parkedHtml('Gestrichen oder vorab aussortiert (nicht Teil der Planung)', c.projects.filter(p => !pl.includes(p)), acts, note);
     } else {
       const open = active(), openH = sumHours(open);
       const done = c.projects.filter(p => p.status === 'done' || p.status === 'more');
@@ -1000,8 +1009,7 @@
     }
     else if (viewing && ACT_ST[act]) { setClosedStatus(p, c, ACT_ST[act]); }
     else if (act === 'move' || act === 'drop') {
-      // Nach abgeschlossenen Vergleichen bleibt das Projekt in der Auswertung, damit die übrigen
-      // Positionen stabil bleiben und keine neuen Fragen nötig werden.
+      // keep: wurde mit verglichen. Verschobene bleiben damit in der Auswertung, gestrichene nicht (siehe included).
       if (complete() && (p.status === 'open' || p.keep)) p.keep = true;
       p.status = act === 'move' ? 'moved' : 'dropped';
       if (editId === p.id) editId = null;
