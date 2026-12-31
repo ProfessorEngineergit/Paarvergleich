@@ -1,3 +1,4 @@
+if (window.PVBoot) window.PVBoot.file(13);
 /*
  * Wochenplanung: berufliche und private Projekte einer Woche erfassen, in zwei Durchläufen
  * (Wichtigkeit, Dringlichkeit) abgestuft paarweise vergleichen, am Median in vier Bereiche
@@ -66,7 +67,7 @@
   }
   function save() {
     try { localStorage.setItem(KEY, JSON.stringify(W)); } catch (e) { /* ohne Speicher weiterarbeiten */ }
-    if (window.PVSync) window.PVSync.touch(); // bei Anmeldung: Änderung ins Konto übernehmen
+    try { if (window.PVSync) window.PVSync.touch(); } catch (e) { console.error('Abgleich:', e); } // darf die Bedienung nie aufhalten; // bei Anmeldung: Änderung ins Konto übernehmen
   }
   const str = (v, n) => typeof v === 'string' ? v.slice(0, n) : '';
   const isIsoDate = v => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v);
@@ -580,8 +581,9 @@
     $('wInfo').textContent = n < 2 ? 'Mindestens zwei Projekte erfassen.'
       : n > MAXP ? `${n} Projekte – bitte auf höchstens ${MAXP} reduzieren (verschieben oder streichen).`
       : `${n} von maximal ${MAXP} Projekten · je Durchlauf ${pairs} mögliche Paare, durch Ableitung werden meist deutlich weniger abgefragt.`;
-    $('wToCompare').disabled = n < 2 || n > MAXP;
-    $('aAdd').disabled = n >= MAXP || isOver(cur());
+    App().block('wToCompare', n < 2 ? 'Bitte mindestens zwei Projekte für diese Woche eintragen oder übernehmen.' : n > MAXP ? `Bitte auf höchstens ${MAXP} Projekte reduzieren.` : '');
+    App().block('aAdd', n >= MAXP ? `Höchstens ${MAXP} Projekte je Woche.` : '');
+    App().startButtons('wToCompare', 'wAgain', !isOver(cur()) && n > 1 && analyses().complete);
   }
   function addProject() {
     const label = $('aLabel').value.trim(), h = parseHours($('aHours').value);
@@ -693,6 +695,7 @@
     if (i >= 0 && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) { e.preventDefault(); (rows[i + (e.key === 'ArrowDown' ? 1 : -1)] || rows[i]).focus(); }
   });
   $('wBack1').addEventListener('click', () => App().go(1));
+  $('wAgain').addEventListener('click', () => { const c = cur(); if (App().askAgain(c.imp.length + c.urg.length)) { c.imp = []; c.urg = []; c.log = []; App().go(3); } });
   $('wToCompare').addEventListener('click', () => {
     App().go(analyses().complete ? 4 : 3);
   });

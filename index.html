@@ -5,7 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Priorisierung – prio.coach</title>
 <meta name="description" content="Bis zu 20 Items per paarweisem Vergleich priorisieren – einzeln oder in der Gruppe, Entscheidungen mit mehreren Kriterien treffen und die Woche planen, mit möglichst wenigen Fragen und PDF-Auswertung.">
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="style.css?v=13">
+<meta name="app-version" content="13">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/favicon-32.png" type="image/png" sizes="32x32">
 <link rel="icon" href="icons/icon-192.png" type="image/png" sizes="192x192">
@@ -38,7 +39,6 @@
       <li data-step="5" hidden>Projektstand</li>
       <li data-step="6" hidden>Verlauf</li>
     </ol>
-    <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
   </div>
 </header>
 
@@ -96,6 +96,7 @@
     <p class="muted small" id="itemInfo"></p>
     <div class="actions">
       <button class="back" id="back1">Zurück</button>
+      <button id="again" hidden>Neu vergleichen</button>
       <button class="primary go" id="toStep3">Vergleiche starten</button>
     </div>
   </section>
@@ -151,6 +152,7 @@
     <div class="actions">
       <button class="back" id="mBack1">Zurück</button>
       <button class="primary go" id="mToWeights">Kriterien gewichten</button>
+      <button class="primary go" id="mKeepWeights" hidden>Weiter mit dieser Gewichtung</button>
     </div>
   </section>
   <section id="mstep3" class="card step" hidden>
@@ -160,6 +162,7 @@
     <div class="actions">
       <button id="mWUndo">Letzte Antwort zurücknehmen</button>
       <button class="back" id="mBack2">Kriterien bearbeiten</button>
+      <button id="mReweigh" hidden>Neu gewichten</button>
       <button class="primary go" id="mToItems" hidden>Weiter zu den Items</button>
     </div>
   </section>
@@ -170,6 +173,7 @@
     <p class="muted small" id="mItemInfo"></p>
     <div class="actions">
       <button class="back" id="mBack3">Zur Gewichtung</button>
+      <button id="mAgain" hidden>Neu vergleichen</button>
       <button class="primary go" id="mToCompare">Vergleiche starten</button>
     </div>
   </section>
@@ -264,6 +268,7 @@
     </details>
     <div class="actions">
       <button class="back" id="wBack1">Zurück</button>
+      <button id="wAgain" hidden>Neu vergleichen</button>
       <button class="primary go w-new" id="wToCompare">Vergleiche starten</button>
     </div>
   </section>
@@ -383,6 +388,7 @@
     <span class="legal"><a href="impressum.html">Impressum</a> · <a href="datenschutz.html">Datenschutz</a></span>
   </footer>
 </main>
+<div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
 <!-- Erinnerung: Woche abschließen (week.js) -->
 <dialog id="closeDlg" class="acct" aria-labelledby="cdTitle">
@@ -402,12 +408,13 @@
   <div id="acctBody"></div>
 </dialog>
 
-<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
-<script src="engine.js"></script>
-<script src="week.js"></script>
-<script src="multi.js"></script>
-<script src="app.js"></script>
+<script src="boot.js?v=13"></script>
+<script async src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script src="engine.js?v=13"></script>
+<script src="week.js?v=13"></script>
+<script src="multi.js?v=13"></script>
+<script src="app.js?v=13"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.118.0/dist/umd/supabase.js"></script>
-<script src="sync.js"></script>
+<script src="sync.js?v=13"></script>
 </body>
 </html>

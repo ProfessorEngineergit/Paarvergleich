@@ -5,9 +5,10 @@
  * Bibliotheken (feste Versionen) kommen sofort aus dem Cache.
  * Anfragen an Supabase (Konto, Daten) laufen immer direkt übers Netz.
  */
-const CACHE = 'prio-v12';
+const CACHE = 'prio-v13';
+const Q = '?v=' + CACHE.split('-v')[1]; // wie in index.html
 const SHELL = [
-  './', './index.html', './style.css', './engine.js', './week.js', './multi.js', './app.js', './sync.js',
+  './', './index.html', ...['style.css', 'boot.js', 'engine.js', 'week.js', 'multi.js', 'app.js', 'sync.js'].map(f => './' + f + Q),
   './manifest.webmanifest', './impressum.html', './datenschutz.html',
   './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png', './icons/favicon-32.png',
 ];
@@ -27,9 +28,9 @@ self.addEventListener('activate', e => {
 });
 async function own(req) {
   const cache = await caches.open(CACHE);
-  const hit = async () => (await cache.match(req, { ignoreSearch: true })) || (req.mode === 'navigate' ? cache.match('./index.html') : undefined);
+  const hit = async () => (await cache.match(req)) || (req.mode === 'navigate' ? cache.match('./index.html') : undefined);
   const net = fetch(req.url, { cache: 'no-cache', credentials: 'same-origin' }).then(res => {
-    if (res.ok) cache.put(req, res.clone());
+    if (res.ok && !/[?&]neu=/.test(req.url)) cache.put(req, res.clone());
     return res;
   });
   const slow = new Promise(r => setTimeout(r, 4000)).then(hit);

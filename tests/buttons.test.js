@@ -1,0 +1,23 @@
+// Kein Knopf darf stumm bleiben, auch nicht wenn schon alles beantwortet ist. Start: node tests/buttons.test.js
+const L=require('./lib.js'),path=require('path'),fs=require('fs');const N=process.env.APP_DIR||path.join(__dirname,'..'),PORT=+process.env.PORT||8111;let n=0,bad=0;
+const ok=(t,c,x)=>{n++;if(!c)bad++;console.log((c?'ok   ':'FAIL ')+t+(c?'':' '+JSON.stringify(x)));};
+const run=async(name,f)=>{const h=await L.launch('2026-12-31T10:00:00+01:00',PORT);h.p.setDefaultTimeout(4000);h.vis=q=>h.p.isVisible(q);h.keys=async sec=>{let k=0;while(await h.vis(sec)&&k++<90)await h.p.keyboard.press(String(1+k%6));};
+ try{await f(h,h.p);ok(name+': keine Fehler',!h.errs.length,h.errs);}catch(e){ok(name,false,e.message.slice(0,170));}await h.b.close();};
+const cat=async(h,c)=>{await h.p.goto(h.url);await h.p.check(`input[name=cat][value=${c}]`);await h.p.click('#toStep2');};
+const fill=async(h,box,l)=>{for(let i=0;i<l.length;i++)await h.p.fill(`${box} input[data-i="${i}"]`,l[i]);};
+(async()=>{const s=await L.serve({dir:N},PORT);
+await Promise.all([
+run('Kriterien',async(h,p)=>{await cat(h,'multi');await p.click('#mToWeights',{force:true});ok('Zu wenig Kriterien: Knopf sagt, was fehlt',(await p.textContent('#toast')).includes('zwei Kriterien')&&await h.vis('#mstep2'));
+ await fill(h,'#mCriteria',['Preis','Lage','Ruhe']);await p.click('#mToWeights');ok('Kriterien gewichten: Abfrage',await h.vis('#mWQuestion .gpick'));let k=0;while(await h.vis('#mWQuestion .gpick')&&k++<9)await p.click('#mWQuestion .gpick >> nth=0');
+ await p.click('#mBack2');await p.click('#mToWeights');ok('Schon gewichtet: Knopf führt wieder in die Abfrage',await h.vis('#mWQuestion .gpick'));k=0;while(await h.vis('#mWQuestion .gpick')&&k++<9)await p.click('#mWQuestion .gpick >> nth=5');
+ await p.click('#mReweigh');ok('Neu gewichten in der Rangfolge: Abfrage',await h.vis('#mWQuestion .gpick'));k=0;while(await h.vis('#mWQuestion .gpick')&&k++<9)await p.click('#mWQuestion .gpick >> nth=0');
+ await p.click('#mBack2');await p.click('#mKeepWeights');ok('Weiter mit dieser Gewichtung',await h.vis('#mstep4'));
+ await p.evaluate(()=>PVApp.go(2));await p.fill('#mCriteria input[data-i="1"]','Garten');const bx=await p.locator('#mToWeights').boundingBox();await p.mouse.move(bx.x+bx.width/2,bx.y+bx.height/2);await p.mouse.down();await p.waitForTimeout(250);await p.mouse.up();ok('Stichwort ersetzt, langsamer Klick geht nicht verloren',await h.vis('#mWQuestion .gpick'));k=0;while(await h.vis('#mWQuestion .gpick')&&k++<9)await p.click('#mWQuestion .gpick >> nth=0');await p.click('#mToItems');
+ await fill(h,'#mItems',['Berlin','Kiel']);await p.click('#mToCompare');await h.keys('#mstep5');ok('Ergebnis',await h.vis('#mstep6'));await p.evaluate(()=>PVApp.go(4));ok('Fertig: Knopf heißt Zum Ergebnis',(await p.textContent('#mToCompare'))==='Zum Ergebnis');await p.click('#mAgain');ok('Neu vergleichen: Abfrage',await h.vis('#mstep5')&&h.dlg.length===1,h.dlg);}),
+run('Einzelperson',async(h,p)=>{await cat(h,'prio');await fill(h,'#itemRows',['A1','B2','C3']);await p.click('#toStep3');await h.keys('#step3');await p.evaluate(()=>PVApp.go(2));await p.click('#toStep3');ok('Zum Ergebnis',await h.vis('#step4'));await p.evaluate(()=>PVApp.go(2));await p.click('#again');ok('Einzelperson: neu vergleichen',await h.vis('#question .gpick'));}),
+run('Woche',async(h,p)=>{await h.seed({cur:L.wk('2026-12-28',[L.proj('a','A'),L.proj('b','B')]),backlog:[],tracking:[],values:{answers:[]}});await p.click('#wToCompare');await h.keys('#wstep3');await p.evaluate(()=>PVApp.go(2));await p.click('#wToCompare');ok('Woche: zum Ergebnis',await h.vis('#wstep4'));await p.evaluate(()=>PVApp.go(2));await p.click('#wAgain');ok('Woche: neu vergleichen',await h.vis('#wQuestion .gpick'));}),
+run('Versionen',async(h,p)=>{const rd=f=>fs.readFileSync(path.join(N,f),'utf8'),html=rd('index.html'),v=(html.match(/app-version" content="(\d+)/)||[])[1];
+ ok('Eine Version in allen Dateien',v&&rd('sw.js').includes(`prio-v${v}'`)&&['engine','week','multi','app','sync'].every(f=>rd(f+'.js').includes(`PVBoot.file(${v})`))&&[...html.matchAll(/\?v=(\d+)/g)].every(m=>m[1]===v),v);
+ let old=true;await p.route('**/app.js*',r=>old?(old=false,r.fulfill({contentType:'text/javascript',body:'if(window.PVBoot)window.PVBoot.file(1);'})):r.continue());await p.goto(h.url);await p.waitForFunction(()=>window.PVApp&&!document.getElementById('bootMsg'),null,{timeout:9000});await p.click('input[name=cat][value=multi]');await p.click('#toStep2');ok('Gemischte Versionen: lädt von selbst neu und geht',await h.vis('#mstep2'));}),
+]);
+s.close();console.log(`${n-bad}/${n} bestanden`);process.exit(bad?1:0);})();

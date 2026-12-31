@@ -107,7 +107,7 @@ button {
 button:hover { border-color: var(--accent); color: var(--accent-ink); }
 button.primary { background: var(--btn-bg); border-color: var(--btn-bg); color: var(--btn-fg); }
 button.primary:hover { background: var(--accent); border-color: var(--accent); color: #fff; }
-button:disabled { opacity: .5; cursor: default; }
+button:disabled, button[aria-disabled=true] { opacity: .5; cursor: default; }
 button.link, label.link { background: none; border: 0; color: var(--text); padding: 4px 8px; font-size: .78rem; font-weight: 400; letter-spacing: .1em; text-transform: uppercase; cursor: pointer; }
 button.link:hover, label.link:hover { color: var(--accent-ink); background: none; }
 .actions { display: flex; gap: 8px; justify-content: space-between; flex-wrap: wrap; margin-top: 16px; }
@@ -633,10 +633,12 @@ button.link.danger { color: var(--t-red); padding-left: 0; }
 .mmatrix tbody th { vertical-align: middle; }
 .mmatrix th small { display: block; font-weight: 400; color: var(--muted); }
 .mmatrix td { padding: 0; height: 1px; }
-.mcell { height: 100%; min-height: 44px; box-sizing: border-box; padding: 7px 10px; border-radius: 8px; font-size: .9rem; font-weight: 500; overflow-wrap: anywhere; display: flow-root; }
+.mcell { color: var(--text); height: 100%; min-height: 44px; box-sizing: border-box; padding: 7px 10px; border-radius: 8px; font-size: .9rem; font-weight: 500; overflow-wrap: anywhere; display: flow-root; }
 .mcell small { display: block; font-size: .76rem; }
 .mpick { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
 
 /* Kurzmeldungen unter dem Seitenkopf: über den Karten, nicht dahinter */
 .top { z-index: 5; }
 .toast { pointer-events: none; }
+/* Kurzmeldung immer im Blick, auch wenn die Seite gescrollt ist */
+.toast { position: fixed; left: 0; right: 0; top: auto; bottom: 24px; width: fit-content; margin: 0 auto; z-index: 40; }

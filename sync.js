@@ -1,3 +1,4 @@
+if (window.PVBoot) window.PVBoot.file(13);
 /*
  * Konto, Synchronisierung und Kurse (Supabase).
  *
@@ -66,7 +67,8 @@
 
   // Fingerabdruck des Inhalts beim letzten Abgleich. Nur echte Änderungen gelten als ungespeichert;
   // ein Klick auf einen Reiter darf keinen alten Stand ins Konto schreiben.
-  const print = () => { let a = 5381, b = 52711; const s = content(snapshot()); for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); a = a * 33 ^ c; b = b * 31 ^ c; } return (a >>> 0).toString(36) + (b >>> 0).toString(36); };
+  const print = () => { try { return digest(); } catch (e) { console.error('Abgleich:', e); return ''; } };
+  const digest = () => { let a = 5381, b = 52711; const s = content(snapshot()); for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); a = a * 33 ^ c; b = b * 31 ^ c; } return (a >>> 0).toString(36) + (b >>> 0).toString(36); };
   const changed = () => !!meta.dirty || (!!meta.base && print() !== meta.base);
   const foreign = at => Date.parse(at) !== Date.parse(meta.remoteAt || 0); // von einem anderen Gerät geschrieben
 

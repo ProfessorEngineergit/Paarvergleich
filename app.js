@@ -1,3 +1,4 @@
+if (window.PVBoot) window.PVBoot.file(13);
 (function () {
   'use strict';
 
@@ -17,7 +18,7 @@
   }
   function save() {
     try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { /* ohne Speicher weiterarbeiten */ }
-    if (window.PVSync) window.PVSync.touch(); // bei Anmeldung: Änderung ins Konto übernehmen
+    try { if (window.PVSync) window.PVSync.touch(); } catch (e) { console.error('Abgleich:', e); } // darf die Bedienung nie aufhalten; // bei Anmeldung: Änderung ins Konto übernehmen
   }
   function sanitize(o) {
     const s = fresh();
@@ -75,6 +76,23 @@
     clearTimeout(toastT);
     toastT = setTimeout(() => { t.classList.add('out'); toastT = setTimeout(() => { t.hidden = true; }, 300); }, 2800);
   }
+  // Beim Klick auf einen Knopf verliert zuerst das Eingabefeld den Fokus. Würde sich die Seite dabei
+  // sofort ändern, rutschte der Knopf unter dem Zeiger weg und der Klick ginge verloren.
+  let pressed = false, waiting = [];
+  const released = () => { pressed = false; setTimeout(() => { if (!pressed) waiting.splice(0).forEach(f => f()); }); };
+  document.addEventListener('pointerdown', () => { pressed = true; }, true);
+  ['pointerup', 'pointercancel'].forEach(t => document.addEventListener(t, released, true));
+  const afterPress = f => { if (pressed) waiting.push(f); else f(); };
+  // Knopf, der noch nicht geht: bleibt anklickbar und sagt, was fehlt (msg leer = frei).
+  function block(id, msg) { $(id).dataset.block = msg || ''; $(id).setAttribute('aria-disabled', String(!!msg)); }
+  document.addEventListener('click', e => {
+    const b = e.target.closest('[data-block]');
+    if (b && b.dataset.block) { e.preventDefault(); e.stopImmediatePropagation(); toast(b.dataset.block); }
+  }, true);
+  // „Vergleiche starten“ führt in die Fragen. Sind sie alle beantwortet, sagt der Knopf das, und
+  // „Neu vergleichen“ beginnt von vorn.
+  function startButtons(id, again, done) { $(id).textContent = done ? 'Zum Ergebnis' : 'Vergleiche starten'; $(again).hidden = !done; }
+  const askAgain = n => confirm(`Neu vergleichen? Die bisherigen ${n} Antworten werden verworfen.`);
   function stepClick(li) {
     const n = +li.dataset.step;
     if (n === S.step) return;
@@ -150,7 +168,7 @@
       if (el.dataset.i == null) return;
       el.dataset.was = el.value;
       if (!was.trim() || sameLabel(was, el.value) || !drop(+el.dataset.i)) return;
-      save();
+      save(); afterPress(() => el.dispatchEvent(new Event('input', { bubbles: true }))); // Knöpfe darunter auffrischen
       if (el.value.trim()) toast('Neues Stichwort: Die Vergleiche dazu werden neu gefragt.');
     });
   }
@@ -171,7 +189,7 @@
     $('groupSize').value = S.groupSize;
     $('fastMode').checked = S.fast;
     $('title').value = S.title;
-    $('toStep2').disabled = !S.mode;
+    block('toStep2', S.mode ? '' : 'Bitte zuerst eine Kategorie wählen.');
   }
   function settingsChange(apply) {
     // Die Wochenplanung hat eigene Daten: Ein Wechsel dorthin (und zurück) verwirft keine Antworten.
@@ -225,7 +243,8 @@
     $('itemInfo').textContent = n < 2
       ? 'Mindestens zwei Items mit Stichwort erfassen.'
       : `${n} Items · ${pairs} mögliche Paare. Durch Ableitung werden davon meist deutlich weniger abgefragt.`;
-    $('toStep3').disabled = n < 2;
+    block('toStep3', n < 2 ? 'Bitte mindestens zwei Items mit Stichwort eingeben.' : '');
+    startButtons('toStep3', 'again', n > 1 && analysis().complete);
   }
   $('pasteBtn').addEventListener('click', () => {
     if (!$('pasteArea').value.trim()) return;
@@ -246,6 +265,7 @@
     $('pasteArea').closest('details').open = false;
   });
   $('back1').addEventListener('click', () => go(1));
+  $('again').addEventListener('click', () => { if (askAgain(S.answers.length)) { S.answers = []; go(3); } });
   $('toStep3').addEventListener('click', () => {
     const letters = new Set(items().map(o => o.letter));
     S.answers = S.answers.filter(a => letters.has(a.a) && letters.has(a.b));
@@ -682,7 +702,7 @@
   });
 
   window.PVApp = {
-    go, toast, save, keysFree, watchLabels, multi: () => S.multi, step: () => S.step, mode: () => S.mode,
+    go, toast, block, startButtons, askAgain, save, keysFree, watchLabels, multi: () => S.multi, step: () => S.step, mode: () => S.mode,
     // Wochenplanung öffnen (z. B. aus der Erinnerung), auch wenn gerade ein anderer Modus aktiv ist
     showWeek(step) { S.mode = 'week'; go(step); },
     esc, fmt, sgn, rankHtml, legendHtml, matrixHtml, scaleSvg, scaleNote,

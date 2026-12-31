@@ -23,7 +23,7 @@ async function run(seed){
    if(act==='next'){moves=zu(day(shownStart(a.W),7));await p.click('#wNext');}
    else if(act==='prev'){moves=zu(day(shownStart(a.W),-7));if(await p.isEnabled('#wPrev'))await p.click('#wPrev');}
    else if(act==='quick0'||act==='quick7'){const key=day(monday(today),act==='quick0'?0:7);moves=zu(key);await p.click('#wPickBtn');await p.click(`[data-quick="${act.slice(5)}"]`);}
-   else if(act==='add'){if(await p.isEnabled('#aAdd')){const l='P'+(++n),ziel=shownStart(a.W);await h.add(l);added.add(l);const b=await read();need(where(b.W)[l]&&where(b.W)[l][0]===ziel,`${l} landet in ${where(b.W)[l]} statt ${ziel}`);moves=true;}}
+   else if(act==='add'){if(await p.isVisible('#aAdd')&&(await p.getAttribute('#aAdd','aria-disabled'))!=='true'){const l='P'+(++n),ziel=shownStart(a.W);await h.add(l);added.add(l);const b=await read();need(where(b.W)[l]&&where(b.W)[l][0]===ziel,`${l} landet in ${where(b.W)[l]} statt ${ziel}`);moves=true;}}
    else if(act==='live'||act==='histlive'){
     if(act==='live'){if(!(await p.locator('#wstep2 [data-wnote=live]').count()))continue;await p.click('#wstep2 [data-wnote=live]');}
     else{await p.evaluate(()=>PVApp.go(6));await p.click('#wHistLive');}
@@ -33,7 +33,7 @@ async function run(seed){
    else if(act==='close'){await p.evaluate(()=>PVApp.go(5));if(await p.isVisible('#wNewWeek')){const c=a.W.cur;need(c.start<=monday(today),'Zukunftswoche abschliessbar');await p.click('#wNewWeek');moves=true;}}
    else if(act==='reopen'){const w=a.W.weeks.find(w=>w.start===monday(today));if(w){await p.evaluate(()=>PVApp.go(6));await p.click(`.hweek[data-key="${w.closedAt}"] [data-hist=view]`);await p.click('#wstep4 [data-wnote=reopen]');moves=true;}}
    else if(act==='take'){const btn=p.locator('#wCarried [data-act=take]');const c=await btn.count();if(c)await btn.nth(rnd(c)).click();}
-   else if(act==='compare'){if(await p.isVisible('#wToCompare')&&await p.isEnabled('#wToCompare')){await p.click('#wToCompare');
+   else if(act==='compare'){if(await p.isVisible('#wToCompare')&&(await p.getAttribute('#wToCompare','aria-disabled'))!=='true'){await p.click('#wToCompare');
      const w=[a.W.cur,...a.W.plan].find(x=>x&&x.start===shownStart(a.W)),fremd=w.projects.filter(q=>['wait','moved','dropped'].includes(q.status)).map(q=>q.label);
      for(let k=0;k<200&&await p.isVisible('#wstep3');k++){const t=await p.$$eval('#wQuestion .pl',e=>e.map(x=>x.textContent));need(!t.some(x=>fremd.includes(x)),'fragt nach '+t);await p.keyboard.press(String(1+rnd(6)));}
      need(await p.isVisible('#wstep4'),'Vergleiche enden nicht im Ergebnis');const t=await p.$$eval('#wGroups .pl',e=>e.map(x=>x.textContent)),soll=w.projects.filter(q=>q.status==='open').map(q=>q.label);need(t.sort().join()===soll.sort().join(),`Ergebnis zeigt ${t} statt ${soll}`);}}

@@ -1,3 +1,4 @@
+if (window.PVBoot) window.PVBoot.file(13);
 /*
  * Entscheidungen mit mehreren Kriterien.
  *
@@ -14,7 +15,7 @@
   const ITEM = 'abcdefghij'.split(''), CRIT = 'ABCDEFG'.split('');
   // Farben nach Rang im Gesamtergebnis; ein Item behält seine Farbe in allen Spalten.
   const COLORS = [['#E94874', '#fff'], ['#FA9C00', '#1c2430'], ['#4CB161', '#1c2430'], ['#5A80EF', '#fff'], ['#9A1FF0', '#fff']];
-  const REST = ['#e3e6eb', '#1c2430'];
+  const REST = ['#8d96a3', '#1c2430'];
   const colorOf = rank => COLORS[rank - 1] || REST;
   const dotOf = rank => rank > COLORS.length ? '#8d96a3' : colorOf(rank)[0]; // auf dem Strahl kräftigeres Grau
   const $ = id => document.getElementById(id);
@@ -92,9 +93,13 @@
   function info() {
     const k = criteria().length, n = items().length;
     $('mCritInfo').textContent = k < 2 ? 'Mindestens zwei Kriterien erfassen.' : `${k} Kriterien · höchstens ${k * (k - 1) / 2} Vergleiche.`;
-    $('mToWeights').disabled = k < 2;
+    const C = critAnalysis(), done = !!C && C.complete;
+    App().block('mToWeights', k < 2 ? 'Bitte mindestens zwei Kriterien eingeben.' : '');
+    $('mToWeights').textContent = done ? 'Neu gewichten' : 'Kriterien gewichten';
+    $('mToWeights').classList.toggle('primary', !done); $('mKeepWeights').hidden = !done;
     $('mItemInfo').textContent = n < 2 ? 'Mindestens zwei Items erfassen.' : `${n} Items · ${k} Kriterien · höchstens ${k * n * (n - 1) / 2} Vergleiche, durch Ableitung oft weniger.`;
-    $('mToCompare').disabled = n < 2;
+    App().block('mToCompare', n < 2 ? 'Bitte mindestens zwei Items eingeben.' : '');
+    App().startButtons('mToCompare', 'mAgain', analyses().complete);
   }
   $('mTitle').addEventListener('input', e => { M().title = e.target.value; App().save(); });
   [['mCriteria', 'criteria'], ['mItems', 'items']].forEach(([id, key]) => $(id).addEventListener('input', e => {
@@ -123,7 +128,12 @@
     Object.keys(m.per).forEach(k => { m.per[k] = m.per[k].filter(a => it.has(a.a) && it.has(a.b)); if (!c.has(k) || !m.per[k].length) delete m.per[k]; });
   }
   $('mBack1').addEventListener('click', () => App().go(1));
-  $('mToWeights').addEventListener('click', () => { cleanup(); App().go(3); });
+  // Führt immer in die Abfrage; eine fertige Gewichtung wird dabei neu erfragt.
+  function weigh() { cleanup(); const C = critAnalysis(); if (C && C.complete) M().crit = []; App().go(3); }
+  $('mToWeights').addEventListener('click', weigh);
+  $('mReweigh').addEventListener('click', weigh);
+  $('mKeepWeights').addEventListener('click', () => { cleanup(); const C = critAnalysis(); App().go(!C || !C.complete ? 3 : items().length > 1 && analyses().complete ? 6 : 4); });
+  $('mAgain').addEventListener('click', () => { const m = M(); if (App().askAgain(Object.values(m.per).reduce((s, l) => s + l.length, 0))) { m.per = {}; m.log = []; App().go(5); } });
   $('mBack3').addEventListener('click', () => App().go(3));
   $('mToCompare').addEventListener('click', () => { cleanup(); App().go(analyses().complete ? 6 : 5); });
 
@@ -144,7 +154,7 @@
     $('mWBar').style.width = 100 * done / A.counts.pairs + '%';
     $('mWText').textContent = `${done} von ${A.counts.pairs} Paaren bestimmt`;
     $('mWUndo').disabled = !M().crit.length;
-    $('mToItems').hidden = !A.complete;
+    $('mToItems').hidden = $('mReweigh').hidden = !A.complete;
     if (A.complete) {
       $('mWQuestion').innerHTML = `<h3>Rangfolge der Kriterien</h3><table class="rank"><thead><tr><th>Rang</th><th>Kriterium</th><th class="num">Gewicht</th><th></th></tr></thead><tbody>` +
         A.order.map(c => `<tr><td>${c.rank}.</td><td class="kw"><b>${c.letter}</b> · ${esc(c.label)}</td><td class="num">${c.weight} (${Math.round(100 * c.share)} %)</td><td class="barcell"><div class="bar" style="width:${100 * c.weight / A.n}%"></div></td></tr>`).join('') +
@@ -202,7 +212,7 @@
     evaluate(R);
     $('mResTitle').textContent = M().title.trim() || 'Ergebnis';
     $('mSummary').innerHTML = `<p class="status ok">${esc(headline(R))}</p>`;
-    const cell = (i, extra) => { const r = R.of(i), [bg, fg] = colorOf(r.rank); return `<td><div class="mcell" style="background:${bg};color:${fg}"><b>${r.letter}</b> · ${esc(r.label)}${extra ? `<small>${extra}</small>` : ''}</div></td>`; };
+    const cell = (i, extra) => { const r = R.of(i), [bg] = colorOf(r.rank); return `<td><div class="mcell" style="background:${bg}80"><b>${r.letter}</b> · ${esc(r.label)}${extra ? `<small>${extra}</small>` : ''}</div></td>`; };
     $('mMatrix').innerHTML = '<thead><tr><th>Rang</th><th>Gesamtergebnis</th>' +
       R.per.map(p => `<th>${esc(p.c.label)}<small>Gewicht ${p.c.weight} (${Math.round(100 * p.c.share)} %)</small></th>`).join('') + '</tr></thead><tbody>' +
       R.rows.map((r, k) => `<tr><th>${k + 1}.</th>${cell(r.i, `${r.points} Punkte${r.rank !== k + 1 ? ` · Rang ${r.rank}` : ''}`)}${R.per.map(p => cell(p.list[k])).join('')}</tr>`).join('') + '</tbody>';
@@ -241,9 +251,10 @@
     R.rows.forEach((r, k) => {
       doc.setTextColor(28, 36, 48); doc.setFontSize(9); doc.text(`${k + 1}.`, X, y + 6);
       [r.i, ...R.per.map(p => p.list[k])].forEach((i, j) => {
-        const o = R.of(i), [bg, fg] = colorOf(o.rank);
-        doc.setFillColor(...rgb(bg)); doc.rect(x0 + j * cw, y, cw - 1.5, rh - 1.5, 'F');
-        doc.setTextColor(...(fg === '#fff' ? [255, 255, 255] : [28, 36, 48]));
+        const o = R.of(i), [bg] = colorOf(o.rank);
+        doc.setFillColor(...rgb(bg).map(v => Math.round((v + 255) / 2))); // 50 % Deckkraft wie auf der Seite
+        doc.rect(x0 + j * cw, y, cw - 1.5, rh - 1.5, 'F');
+        doc.setTextColor(28, 36, 48);
         doc.setFont('helvetica', 'bold'); doc.setFontSize(9);
         doc.text(fit(`${o.letter} · ${o.label}`, cw - 5), x0 + j * cw + 1.8, y + (j ? 6 : 4.4));
         doc.setFont('helvetica', 'normal');
