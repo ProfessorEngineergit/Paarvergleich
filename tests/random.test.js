@@ -42,7 +42,9 @@ async function run(seed){
    need(!h.errs.length,h.errs.join());
   }
   console.log(`ok   Lauf ${seed}: ${STEPS} Schritte, ${n} Projekte`);return 0;
- }catch(e){console.log(`FAIL Lauf ${seed}: ${e.message.slice(0,400)}\n     ${trail.slice(-8).join(' > ')}`);return 1;}
+ }catch(e){
+  const z=await p.evaluate(()=>{const W=PVWeek.data();return JSON.stringify({schritt:PVApp.step(),sichtbar:[...document.querySelectorAll('.step')].filter(x=>!x.hidden).map(x=>x.id),cur:W.cur&&W.cur.start,sel:W.sel,weeks:W.weeks.map(w=>[w.start,w.closedAt]),hinweis:[...document.querySelectorAll('.step:not([hidden]) [data-wnote]')].map(x=>x.dataset.wnote),toast:!document.getElementById('toast').hidden,dialog:!!document.querySelector('dialog[open]'),fokus:document.activeElement.id||document.activeElement.className});}).catch(()=>'nicht lesbar');
+  console.log('     Zustand '+z);console.log(`FAIL Lauf ${seed}: ${e.message.slice(0,400)}\n     ${trail.slice(-8).join(' > ')}`);return 1;}
  finally{await h.b.close();}
 }
 (async()=>{const s=await L.serve({dir:process.env.APP_DIR||path.join(__dirname,'..')},PORT);let bad=0;

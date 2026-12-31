@@ -14,9 +14,9 @@ Jede Entscheidung bzw. Stimme gibt dem priorisierten Item einen Punkt. Die Summe
 Ohne Abstufung ergibt die Rangfolge gleich große Abstände (0, 1, 2 …). Mit Abstufung wählt man zusätzlich, wie deutlich der Unterschied ist (1 = etwas höher, 2 = höher, 3 = viel höher). Die Fragen und ihre Reihenfolge bleiben identisch, die Reihenfolge wird weiter per Transitivität errechnet. Aus den Stufen entsteht eine Skala: Gesucht sind die Abstände zwischen benachbarten Rängen, die alle gegebenen Stufen im Mittel am besten treffen (kleinste Quadrate, Abstände nie negativ). Nicht gefragte Paare ergeben sich als Differenz der Skalenwerte. Der Skalenwert ersetzt die Punkte in Rangliste, Matrix, Prioritätenskala und PDF; das niedrigste Item hat den Wert 0.
 
 ## Entscheidungen mit mehreren Kriterien
-1. **Optionen** (2 bis 10) und **Kriterien** (2 bis 8) erfassen.
-2. **Vergleiche**, immer abgestuft: zuerst die Kriterien nach Wichtigkeit, dann die Optionen je Kriterium.
-3. **Ergebnis**: Anteil = (Skalenwert + 1) / Summe, für Kriterien (Gewicht) und für Optionen je Kriterium (Wert). Gesamtwert = Summe aus Gewicht × Wert. Dazu Rangliste, Beitrag der Kriterien, Hinweis bei knappem Abstand unter 3 Prozentpunkten und welche Kriterien den Ausschlag geben (Ergebnis ohne dieses Kriterium), sowie PDF.
+1. **Kriterien** (2 bis 7) erfassen und im abgestuften Paarvergleich in eine Reihenfolge bringen. Gewicht = Anzahl Kriterien + 1 − Rang.
+2. **Items** (2 bis 10) erfassen und je Kriterium vergleichen, in der Reihenfolge der Kriterien.
+3. **Ergebnis**: Rangpunkte je Kriterium = Anzahl Items + 1 − Rang; Gesamtergebnis = Summe aus Gewicht × Rangpunkte. Die Matrix zeigt die Items je Spalte nach Rang sortiert, zuerst das Gesamtergebnis, dann die Kriterien nach Gewicht. Farben nach Rang im Gesamtergebnis: Magenta, Orange, Grün, Blau, Violett, danach Grau. Darunter ein Strahl, wählbar für Gesamtergebnis oder ein Kriterium (dort bestimmen die Stufen die Abstände), sowie PDF.
 
 Die Daten liegen im Arbeitsstand der App und sind in Konto und JSON-Export enthalten.
 

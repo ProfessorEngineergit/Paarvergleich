@@ -26,7 +26,7 @@
     s.mode = ['single', 'group', 'week', 'multi'].includes(o.mode) ? o.mode : null;
     // base = zuletzt gewählter Modus für den Paarvergleich (Einzelperson/Gruppe); die Wochenplanung hat eigene Daten.
     s.base = o.base === 'single' || o.base === 'group' ? o.base : (s.mode === 'week' || s.mode === 'multi' ? null : s.mode);
-    if (s.step >= 5 && s.mode !== 'week') s.step = 4;
+    if (s.step >= 5 && s.mode !== 'week' && s.mode !== 'multi') s.step = 4;
     s.groupSize = Math.max(2, Math.min(500, parseInt(o.groupSize, 10) || 5));
     s.fast = !!o.fast;
     // Ältere Sitzungen ohne Stufen bleiben unverändert, sofern schon Antworten vorliegen.
@@ -94,7 +94,7 @@
 
   function go(step) { S.step = step; save(); render(); window.scrollTo(0, 0); }
 
-  const STEP_NAMES = { std: ['Kategorie', 'Items', 'Vergleiche', 'Ergebnis'], multi: ['Kategorie', 'Optionen', 'Vergleiche', 'Ergebnis'], week: ['Kategorie', 'Projekte', 'Vergleiche', 'Ergebnis', 'Projektstand', 'Verlauf'] };
+  const STEP_NAMES = { std: ['Kategorie', 'Items', 'Vergleiche', 'Ergebnis'], multi: ['Kategorie', 'Kriterien', 'Gewichtung', 'Items', 'Vergleiche', 'Ergebnis'], week: ['Kategorie', 'Projekte', 'Vergleiche', 'Ergebnis', 'Projektstand', 'Verlauf'] };
   function render() {
     const wk = S.mode === 'week', mu = S.mode === 'multi';
     const sid = (S.step === 1 ? 'step' : wk ? 'wstep' : mu ? 'mstep' : 'step') + S.step;
@@ -135,7 +135,7 @@
     $('singleOpts').hidden = S.mode !== 'single';
     $('weekOpts').hidden = S.mode !== 'week';
     $('titleField').hidden = !prio;
-    $('toStep2').textContent = S.mode === 'week' ? 'Weiter zu den Projekten' : S.mode === 'multi' ? 'Weiter zu den Optionen' : S.mode ? 'Weiter zu den Items' : 'Weiter';
+    $('toStep2').textContent = S.mode === 'week' ? 'Weiter zu den Projekten' : S.mode === 'multi' ? 'Weiter zu den Kriterien' : S.mode ? 'Weiter zu den Items' : 'Weiter';
     $('graded').checked = S.graded;
     $('groupSize').value = S.groupSize;
     $('fastMode').checked = S.fast;
@@ -411,7 +411,7 @@
       const xa = x0 + uniq[k - 1] / maxPts * width, xb = x0 + uniq[k] / maxPts * width;
       if (xb - xa >= 18) s += `<text class="gap" x="${(xa + xb) / 2}" y="${axisY + 36}" text-anchor="middle">+${fmt(uniq[k] - uniq[k - 1])}</text>`;
     }
-    for (const it of list) s += `<circle class="dot" cx="${it.x}" cy="${axisY}" r="5"/>`;
+    for (const it of list) s += `<circle class="dot" cx="${it.x}" cy="${axisY}" r="${it.r.color ? 7 : 5}"${it.r.color ? ` style="fill:${it.r.color}"` : ''}/>`;
     return s + '</svg>';
   }
 
@@ -458,6 +458,43 @@
   const countsLine = A => { const c = A.counts; return `Paare: ${c.pairs} · gefragt: ${c.asked} · errechnet: ${c.inferred}${c.estimated ? ' · geschätzt: ' + c.estimated : ''} · Vollständigkeitscheck: ${c.open === 0 ? 'bestanden' : c.open + ' offen'}`; };
 
   // Drei Seiten: Bewertungsmatrix, Rangliste, Prioritätenskala. prefix z. B. „Wichtigkeit: “.
+  // Strahl mit Beschriftung ab Höhe top (mm); gibt die Höhe der Achse zurück.
+  function pdfScale(P, rows, axisMax, top) {
+    const { doc, PW, PH, M, accent } = P;
+    doc.setFontSize(9); doc.setFont('helvetica', 'normal');
+    const sx0 = M + 8, sw = PW - 2 * M - 16;
+    const { list, levels } = layoutLabels(rows, axisMax, sx0, sw, s => doc.getTextWidth(pdfText(s)), 3);
+    const lh = Math.min(8, (PH - 41 - top) / Math.max(1, levels));
+    const axisY = top + levels * lh + 6;
+    doc.setDrawColor(190, 197, 206); doc.setTextColor(28, 36, 48);
+    const lty = it => top + (levels - 1 - it.level) * lh;
+    doc.setLineWidth(0.2);
+    list.forEach(it => doc.line(it.x, lty(it) + 1.2, it.x, axisY));
+    list.forEach(it => {
+      doc.setFillColor(255, 255, 255);
+      doc.rect(it.left - 0.8, lty(it) - 3.2, it.w + 1.6, 4.4, 'F');
+      doc.text(pdfText(scaleLabel(it.r)), it.left, lty(it));
+    });
+    doc.setDrawColor(93, 104, 119); doc.setLineWidth(0.5);
+    doc.line(sx0, axisY, sx0 + sw, axisY);
+    doc.setLineWidth(0.3); doc.setFontSize(8); doc.setTextColor(93, 104, 119);
+    ticks(axisMax).forEach(t => {
+      const x = sx0 + t / axisMax * sw;
+      doc.line(x, axisY, x, axisY + 1.8);
+      doc.text(String(t), x, axisY + 5.5, { align: 'center' });
+    });
+    const uniq = [...new Set(rows.map(r => r.points))].sort((a, b) => a - b);
+    doc.setFontSize(7.5);
+    for (let k = 1; k < uniq.length; k++) {
+      const xa = sx0 + uniq[k - 1] / axisMax * sw, xb = sx0 + uniq[k] / axisMax * sw;
+      if (xb - xa >= 6) {
+        doc.setDrawColor(190, 197, 206); doc.line(xa + 0.8, axisY + 9, xb - 0.8, axisY + 9);
+        doc.text('+' + pdfText(fmt(uniq[k] - uniq[k - 1])), (xa + xb) / 2, axisY + 12.5, { align: 'center' });
+      }
+    }
+    list.forEach(it => { doc.setFillColor(...(it.r.color ? [1, 3, 5].map(i => parseInt(it.r.color.slice(i, i + 2), 16)) : accent)); doc.circle(it.x, axisY, 1.4, 'F'); });
+    return axisY;
+  }
   function pdfAnalysisPages(P, A, info, prefix) {
     const { doc, PW, PH, M, accent } = P;
     prefix = prefix || '';
@@ -556,38 +593,7 @@
     // Seite 3: Prioritätenskala
     header('Grafische Darstellung: Prioritätenskala');
     doc.setFontSize(9); doc.setFont('helvetica', 'normal');
-    const sx0 = M + 8, sw = PW - 2 * M - 16;
-    const { list, levels } = layoutLabels(rows, axisMax, sx0, sw, s => doc.getTextWidth(pdfText(s)), 3);
-    const lh = Math.min(8, (PH - 75) / Math.max(1, levels));
-    const axisY = 34 + levels * lh + 6;
-    doc.setDrawColor(190, 197, 206); doc.setTextColor(28, 36, 48);
-    const lty = it => 34 + (levels - 1 - it.level) * lh;
-    doc.setLineWidth(0.2);
-    list.forEach(it => doc.line(it.x, lty(it) + 1.2, it.x, axisY));
-    list.forEach(it => {
-      doc.setFillColor(255, 255, 255);
-      doc.rect(it.left - 0.8, lty(it) - 3.2, it.w + 1.6, 4.4, 'F');
-      doc.text(pdfText(scaleLabel(it.r)), it.left, lty(it));
-    });
-    doc.setDrawColor(93, 104, 119); doc.setLineWidth(0.5);
-    doc.line(sx0, axisY, sx0 + sw, axisY);
-    doc.setLineWidth(0.3); doc.setFontSize(8); doc.setTextColor(93, 104, 119);
-    ticks(axisMax).forEach(t => {
-      const x = sx0 + t / axisMax * sw;
-      doc.line(x, axisY, x, axisY + 1.8);
-      doc.text(String(t), x, axisY + 5.5, { align: 'center' });
-    });
-    const uniq = [...new Set(rows.map(r => r.points))].sort((a, b) => a - b);
-    doc.setFontSize(7.5);
-    for (let k = 1; k < uniq.length; k++) {
-      const xa = sx0 + uniq[k - 1] / axisMax * sw, xb = sx0 + uniq[k] / axisMax * sw;
-      if (xb - xa >= 6) {
-        doc.setDrawColor(190, 197, 206); doc.line(xa + 0.8, axisY + 9, xb - 0.8, axisY + 9);
-        doc.text('+' + pdfText(fmt(uniq[k] - uniq[k - 1])), (xa + xb) / 2, axisY + 12.5, { align: 'center' });
-      }
-    }
-    doc.setFillColor(...accent);
-    list.forEach(it => doc.circle(it.x, axisY, 1.4, 'F'));
+    const axisY = pdfScale(P, rows, axisMax, 34);
     doc.setFontSize(8.5);
     doc.text(pdfText(`Position auf der Achse = ${A.graded ? 'Skalenwert' : 'Punktzahl'}. Je größer der Abstand zwischen zwei Punkten, desto deutlicher der Prioritätsunterschied. Die Zahlen unter der Achse zeigen die Abstände zwischen benachbarten Rängen.`), M, Math.min(PH - 14, axisY + 20), { maxWidth: PW - 2 * M });
   }
@@ -641,7 +647,7 @@
     // Wochenplanung öffnen (z. B. aus der Erinnerung), auch wenn gerade ein anderer Modus aktiv ist
     showWeek(step) { S.mode = 'week'; go(step); },
     esc, fmt, sgn, rankHtml, legendHtml, matrixHtml, scaleSvg, scaleNote,
-    pdfNew, pdfAnalysisPages, pdfText, fileSlug,
+    pdfNew, pdfAnalysisPages, pdfScale, pdfText, fileSlug,
     // Für die Synchronisierung mit dem Konto
     getState: () => S,
     setState(o) {

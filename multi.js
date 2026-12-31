@@ -1,26 +1,30 @@
 /*
  * Entscheidungen mit mehreren Kriterien.
  *
- * 1. Kriterien abgestuft paarweise nach Wichtigkeit vergleichen -> Gewichte (zusammen 100 %).
- * 2. Optionen je Kriterium abgestuft paarweise vergleichen -> Werte (je Kriterium zusammen 100 %).
- * 3. Gesamtwert einer Option = Summe aus Gewicht x Wert.
- * Anteil = (Skalenwert + 1) / Summe, wie bei den Wertbereichen der Wochenplanung: Auch das
- * niedrigste zählt, und deutliche Unterschiede wirken stärker als kleine.
+ * 1. Bis zu 7 Kriterien erfassen und abgestuft paarweise vergleichen -> Rangfolge der Kriterien.
+ * 2. Items erfassen und je Kriterium (in der Reihenfolge ihres Rangs) paarweise vergleichen.
+ * 3. Gesamtergebnis aus den Rangplätzen, gewichtet nach dem Rangplatz des Kriteriums:
+ *    Gewicht = Anzahl Kriterien + 1 - Rang, Punkte = Anzahl Items + 1 - Rang, Summe aus Gewicht x Punkte.
+ * Die Stufen („viel besser“ usw.) bestimmen die Abstände auf dem Strahl je Kriterium, nicht den Rang.
  * Die Daten liegen im App-Zustand (app.js) und werden mit ihm gespeichert und synchronisiert.
  */
 (function () {
   'use strict';
 
-  const OPT = 'abcdefghij'.split(''), CRIT = 'ABCDEFGH'.split('');
+  const ITEM = 'abcdefghij'.split(''), CRIT = 'ABCDEFG'.split('');
+  // Farben nach Rang im Gesamtergebnis; ein Item behält seine Farbe in allen Spalten.
+  const COLORS = [['#E94874', '#fff'], ['#FA9C00', '#1c2430'], ['#4CB161', '#1c2430'], ['#5A80EF', '#fff'], ['#9A1FF0', '#fff']];
+  const REST = ['#e3e6eb', '#1c2430'];
+  const colorOf = rank => COLORS[rank - 1] || REST;
+  const dotOf = rank => rank > COLORS.length ? '#8d96a3' : colorOf(rank)[0]; // auf dem Strahl kräftigeres Grau
   const $ = id => document.getElementById(id);
   const App = () => window.PVApp;
   const M = () => App().multi();
   const GI = { 3: 'viel wichtiger', 2: 'wichtiger', 1: 'etwas wichtiger' };
   const GO = { 3: 'viel besser', 2: 'besser', 1: 'etwas besser' };
-  const pct = v => App().fmt(v) + ' %';
 
-  // log: Reihenfolge der Antworten ('*' = Kriterien, sonst Buchstabe des Kriteriums) fürs Zurücknehmen
-  const blank = () => ({ title: '', options: OPT.map(() => ''), criteria: CRIT.map(() => ''), crit: [], opt: {}, log: [] });
+  // log: Reihenfolge der Antworten je Kriterium (Buchstabe) fürs Zurücknehmen
+  const blank = () => ({ title: '', items: ITEM.map(() => ''), criteria: CRIT.map(() => ''), crit: [], per: {}, log: [] });
   function sanitize(o) {
     const m = blank();
     if (!o || typeof o !== 'object') return m;
@@ -28,154 +32,174 @@
     const answers = (list, ids) => Array.isArray(list) ? list.filter(a => a && ids.includes(a.a) && ids.includes(a.b) && a.a !== a.b && (a.x === 0 || a.x === 1))
       .map(a => ({ a: a.a, b: a.b, x: a.x, g: [1, 2, 3].includes(a.g) ? a.g : 1 })) : [];
     m.title = text(o.title, 120);
-    if (Array.isArray(o.options)) m.options = OPT.map((_, i) => text(o.options[i], 80));
+    if (Array.isArray(o.items)) m.items = ITEM.map((_, i) => text(o.items[i], 80));
     if (Array.isArray(o.criteria)) m.criteria = CRIT.map((_, i) => text(o.criteria[i], 80));
     m.crit = answers(o.crit, CRIT);
-    CRIT.forEach(c => { const l = answers(o.opt && o.opt[c], OPT); if (l.length) m.opt[c] = l; });
-    if (Array.isArray(o.log)) m.log = o.log.filter(d => d === '*' || CRIT.includes(d));
+    CRIT.forEach(c => { const l = answers(o.per && o.per[c], ITEM); if (l.length) m.per[c] = l; });
+    if (Array.isArray(o.log)) m.log = o.log.filter(d => CRIT.includes(d));
     return m;
   }
-  const isEmpty = m => !m || !(m.title || m.options.some(l => l.trim()) || m.criteria.some(l => l.trim()) || m.crit.length || Object.keys(m.opt).length);
+  const isEmpty = m => !m || !(m.title || m.items.some(l => l.trim()) || m.criteria.some(l => l.trim()) || m.crit.length || Object.keys(m.per).length);
 
   const named = (labels, ids) => labels.map((l, i) => ({ letter: ids[i], label: l.trim() })).filter(x => x.label);
-  const ready = () => named(M().options, OPT).length >= 2 && named(M().criteria, CRIT).length >= 2;
-  const shares = A => { const raw = A.points.map(p => p + 1), s = raw.reduce((a, b) => a + b, 0); return raw.map(v => v / s); };
+  const criteria = () => named(M().criteria, CRIT);
+  const items = () => named(M().items, ITEM);
 
-  function analyses() {
-    const m = M(), options = named(m.options, OPT), criteria = named(m.criteria, CRIT);
-    if (options.length < 2 || criteria.length < 2) return { options, criteria, complete: false };
-    const crit = PV.analyze(criteria, m.crit, 1, false, true);
-    const per = criteria.map(c => PV.analyze(options, m.opt[c.letter] || [], 1, false, true));
-    return { options, criteria, crit, per, complete: crit.complete && per.every(a => a.complete) };
+  // Rang aus den Antworten selbst (wer gewinnt wie oft). Auf der Skala können zwei Items gleichauf liegen,
+  // obwohl eines vorgezogen wurde; für den Rangplatz zählt die Entscheidung.
+  const ranks = A => A.L.map(row => A.n - row.reduce((s, v) => s + v, 0));
+  function critAnalysis() {
+    const c = criteria();
+    if (c.length < 2) return null;
+    const A = PV.analyze(c, M().crit, 1, false, true);
+    if (A.complete) {
+      const r = ranks(A), sum = A.n * (A.n + 1) / 2;
+      A.order = c.map((x, i) => ({ ...x, rank: r[i], weight: A.n + 1 - r[i], share: (A.n + 1 - r[i]) / sum })).sort((p, q) => p.rank - q.rank);
+    }
+    return A;
   }
-  function totals(R, w) { return R.options.map((_, i) => R.per.reduce((s, _a, k) => s + w[k] * R.val[k][i], 0)); }
+  function analyses() {
+    const C = critAnalysis(), it = items();
+    if (!C || !C.complete || it.length < 2) return { C, items: it, complete: false };
+    const per = C.order.map(c => ({ c, A: PV.analyze(it, M().per[c.letter] || [], 1, false, true) }));
+    return { C, items: it, per, complete: per.every(p => p.A.complete) };
+  }
   function evaluate(R) {
-    R.w = shares(R.crit);
-    R.val = R.per.map(shares);
-    const t = totals(R, R.w);
-    const rows = R.options.map((o, i) => ({ ...o, i, total: t[i] })).sort((a, b) => b.total - a.total || a.i - b.i);
-    const same = (a, b) => Math.abs(a - b) < 1e-9;
-    rows.forEach((r, k) => { r.rank = k && same(r.total, rows[k - 1].total) ? rows[k - 1].rank : k + 1; });
-    R.rows = rows;
-    R.winners = rows.filter(r => r.rank === 1);
-    // Wie stabil ist das Ergebnis? Jedes Kriterium einmal weglassen.
-    R.flips = R.criteria.map((c, k) => {
-      const w = R.w.map((v, j) => j === k ? 0 : v), u = totals(R, w), max = Math.max(...u);
-      const lead = R.options.filter((_, i) => same(u[i], max));
-      return lead.some(o => o.letter === rows[0].letter) ? null : { c, lead };
-    }).filter(Boolean);
+    const n = R.items.length;
+    R.per.forEach(p => { p.rank = ranks(p.A); p.list = R.items.map((_, i) => i).sort((a, b) => p.rank[a] - p.rank[b]); });
+    R.max = n * R.per.reduce((s, p) => s + p.c.weight, 0);
+    const pts = R.items.map((_, i) => R.per.reduce((s, p) => s + p.c.weight * (n + 1 - p.rank[i]), 0));
+    R.rows = R.items.map((o, i) => ({ ...o, i, points: pts[i], rank: 1 + pts.filter(v => v > pts[i]).length }))
+      .sort((a, b) => a.rank - b.rank || a.i - b.i);
+    R.of = i => R.rows.find(r => r.i === i);
     return R;
   }
-
-  // ---------- Schritt 2: Optionen und Kriterien ----------
-  function rowsHtml(box, ids, ph) {
-    if (box.children.length) return;
-    box.innerHTML = ids.map((l, i) => `<label class="item-row"><span class="ltr">${l}</span><input type="text" maxlength="80" data-i="${i}" placeholder="${ph}"></label>`).join('');
+  // Zeilen für den Strahl: Gesamtergebnis ('*') oder ein Kriterium
+  function scale(R, key) {
+    const p = R.per.find(x => x.c.letter === key);
+    if (!p) return { rows: R.rows.map(r => ({ ...r, color: dotOf(r.rank) })), max: R.max };
+    return { rows: p.list.map(i => ({ ...R.items[i], points: p.A.points[i], color: dotOf(R.of(i).rank) })), max: Math.max(1, Math.ceil(p.A.maxPts)) };
   }
-  function renderInput() {
-    const m = M();
-    rowsHtml($('mOptions'), OPT, 'Option'); rowsHtml($('mCriteria'), CRIT, 'Kriterium');
-    $('mTitle').value = m.title;
-    $('mOptions').querySelectorAll('input').forEach((el, i) => { el.value = m.options[i]; });
-    $('mCriteria').querySelectorAll('input').forEach((el, i) => { el.value = m.criteria[i]; });
-    info();
+
+  // ---------- Schritte 2 und 4: Kriterien und Items erfassen ----------
+  function fill(id, ids, values, ph) {
+    const box = $(id);
+    if (!box.children.length) box.innerHTML = ids.map((l, i) => `<label class="item-row"><span class="ltr">${l}</span><input type="text" maxlength="80" data-i="${i}" placeholder="${ph}"></label>`).join('');
+    box.querySelectorAll('input').forEach((el, i) => { el.value = values[i]; });
   }
   function info() {
-    const n = named(M().options, OPT).length, k = named(M().criteria, CRIT).length;
-    const pairs = k * (k - 1) / 2 + k * n * (n - 1) / 2;
-    $('mInfo').textContent = n < 2 || k < 2 ? 'Mindestens zwei Optionen und zwei Kriterien erfassen.'
-      : `${n} Optionen · ${k} Kriterien · höchstens ${pairs} Vergleiche, durch Ableitung oft weniger.`;
-    $('mStart').disabled = !ready();
+    const k = criteria().length, n = items().length;
+    $('mCritInfo').textContent = k < 2 ? 'Mindestens zwei Kriterien erfassen.' : `${k} Kriterien · höchstens ${k * (k - 1) / 2} Vergleiche.`;
+    $('mToWeights').disabled = k < 2;
+    $('mItemInfo').textContent = n < 2 ? 'Mindestens zwei Items erfassen.' : `${n} Items · ${k} Kriterien · höchstens ${k * n * (n - 1) / 2} Vergleiche, durch Ableitung oft weniger.`;
+    $('mToCompare').disabled = n < 2;
   }
   $('mTitle').addEventListener('input', e => { M().title = e.target.value; App().save(); });
-  [['mOptions', 'options'], ['mCriteria', 'criteria']].forEach(([id, key]) => $(id).addEventListener('input', e => {
+  [['mCriteria', 'criteria'], ['mItems', 'items']].forEach(([id, key]) => $(id).addEventListener('input', e => {
     if (e.target.dataset.i == null) return;
     M()[key][+e.target.dataset.i] = e.target.value; App().save(); info();
   }));
-  $('mBack1').addEventListener('click', () => App().go(1));
-  $('mStart').addEventListener('click', () => {
-    // Antworten zu entfernten Zeilen verwerfen, sonst tauchten sie bei einer neuen Zeile wieder auf.
-    const m = M(), o = new Set(named(m.options, OPT).map(x => x.letter)), c = new Set(named(m.criteria, CRIT).map(x => x.letter));
+  // Antworten zu entfernten Zeilen verwerfen, sonst tauchten sie bei einer neuen Zeile wieder auf.
+  function cleanup() {
+    const m = M(), c = new Set(criteria().map(x => x.letter)), it = new Set(items().map(x => x.letter));
     m.crit = m.crit.filter(a => c.has(a.a) && c.has(a.b));
-    Object.keys(m.opt).forEach(k => { m.opt[k] = m.opt[k].filter(a => o.has(a.a) && o.has(a.b)); if (!c.has(k) || !m.opt[k].length) delete m.opt[k]; });
-    App().go(analyses().complete ? 4 : 3);
-  });
+    Object.keys(m.per).forEach(k => { m.per[k] = m.per[k].filter(a => it.has(a.a) && it.has(a.b)); if (!c.has(k) || !m.per[k].length) delete m.per[k]; });
+  }
+  $('mBack1').addEventListener('click', () => App().go(1));
+  $('mToWeights').addEventListener('click', () => { cleanup(); App().go(3); });
+  $('mBack3').addEventListener('click', () => App().go(3));
+  $('mToCompare').addEventListener('click', () => { cleanup(); App().go(analyses().complete ? 6 : 5); });
 
-  // ---------- Schritt 3: Vergleiche ----------
-  function renderCompare() {
-    const R = analyses();
-    if (!R.crit) { App().go(2); return; }
-    if (R.complete) { App().go(4); return; }
-    const all = [R.crit, ...R.per], done = all.reduce((s, a) => s + a.counts.asked + a.counts.inferred, 0), pairs = all.reduce((s, a) => s + a.counts.pairs, 0);
-    const k = R.crit.complete ? R.per.findIndex(a => !a.complete) : -1;
-    const A = k < 0 ? R.crit : R.per[k], G = k < 0 ? GI : GO, dim = k < 0 ? '*' : R.criteria[k].letter, esc = App().esc;
-    $('mProgBar').style.width = 100 * done / pairs + '%';
-    $('mProgText').textContent = `Durchlauf ${k + 2} von ${all.length} · ${done} von ${pairs} Paaren bestimmt`;
-    $('mUndo').disabled = !hasAnswers();
-    const q = A.next, a = A.items[q.i], b = A.items[q.j];
+  // ---------- Schritte 3 und 5: Vergleiche ----------
+  function question(box, A, G, badge, title, hint, answer) {
+    const q = A.next, a = A.items[q.i], b = A.items[q.j], esc = App().esc;
     const side = (it, order, off) => `<div class="gcol"><div class="gitem"><span class="ltr">${it.letter}</span>${esc(it.label)}</div><div class="gbtns">` +
       order.map((g, n) => `<button class="gpick s${g}" data-x="${it === a ? 1 : 0}" data-g="${g}"><span>${G[g]}</span><kbd>${off + n + 1}</kbd></button>`).join('') + '</div></div>';
-    $('mQuestion').innerHTML = `
-      <p class="runbadge">${k < 0 ? 'Gewichtung der Kriterien' : `Kriterium ${dim}: ${esc(R.criteria[k].label)}`}</p>
-      <p class="q-title">${k < 0 ? 'Welches Kriterium ist wichtiger – und wie viel wichtiger?' : `Welche Option ist bei „${esc(R.criteria[k].label)}“ besser – und wie viel besser?`}</p>
+    $(box).innerHTML = `<p class="runbadge">${badge}</p><p class="q-title">${title}</p>
       <div class="gduel">${side(a, [3, 2, 1], 0)}${side(b, [1, 2, 3], 3)}</div>
-      <p class="hint">Ein Klick genügt (Tasten 1–6, Rücktaste = zurücknehmen).${k < 0 ? '' : ' Nur dieses Kriterium zählt hier, alles andere ausblenden.'}</p>`;
-    $('mQuestion').querySelectorAll('.gpick').forEach(btn => btn.addEventListener('click', () => {
-      const m = M(), list = dim === '*' ? m.crit : (m.opt[dim] = m.opt[dim] || []);
-      list.push({ a: a.letter, b: b.letter, x: +btn.dataset.x, g: +btn.dataset.g });
-      m.log.push(dim); App().go(3);
-    }));
+      <p class="hint">Ein Klick genügt (Tasten 1–6, Rücktaste = zurücknehmen).${hint}</p>`;
+    $(box).querySelectorAll('.gpick').forEach(btn => btn.addEventListener('click', () => answer({ a: a.letter, b: b.letter, x: +btn.dataset.x, g: +btn.dataset.g })));
   }
-  const hasAnswers = () => M().crit.length > 0 || Object.keys(M().opt).length > 0;
+  function renderWeights() {
+    const A = critAnalysis(), esc = App().esc;
+    if (!A) { App().go(2); return; }
+    const done = A.counts.asked + A.counts.inferred;
+    $('mWBar').style.width = 100 * done / A.counts.pairs + '%';
+    $('mWText').textContent = `${done} von ${A.counts.pairs} Paaren bestimmt`;
+    $('mWUndo').disabled = !M().crit.length;
+    $('mToItems').hidden = !A.complete;
+    if (A.complete) {
+      $('mWQuestion').innerHTML = `<h3>Rangfolge der Kriterien</h3><table class="rank"><thead><tr><th>Rang</th><th>Kriterium</th><th class="num">Gewicht</th><th></th></tr></thead><tbody>` +
+        A.order.map(c => `<tr><td>${c.rank}.</td><td class="kw"><b>${c.letter}</b> · ${esc(c.label)}</td><td class="num">${c.weight} (${Math.round(100 * c.share)} %)</td><td class="barcell"><div class="bar" style="width:${100 * c.weight / A.n}%"></div></td></tr>`).join('') +
+        '</tbody></table><p class="muted small">Das Gewicht folgt aus dem Rangplatz: Bei ' + A.n + ' Kriterien zählt das wichtigste ' + A.n + '-fach, das letzte einfach.</p>';
+      return;
+    }
+    question('mWQuestion', A, GI, 'Gewichtung der Kriterien', 'Welches Kriterium ist wichtiger – und wie viel wichtiger?', '', a => { M().crit.push(a); App().go(3); });
+  }
+  function renderCompare() {
+    const R = analyses(), esc = App().esc;
+    if (!R.per) { App().go(R.C && R.C.complete ? 4 : R.C ? 3 : 2); return; }
+    if (R.complete) { App().go(6); return; }
+    const done = R.per.reduce((s, p) => s + p.A.counts.asked + p.A.counts.inferred, 0), pairs = R.per.reduce((s, p) => s + p.A.counts.pairs, 0);
+    const k = R.per.findIndex(p => !p.A.complete), { c, A } = R.per[k];
+    $('mProgBar').style.width = 100 * done / pairs + '%';
+    $('mProgText').textContent = `Kriterium ${k + 1} von ${R.per.length} · ${done} von ${pairs} Paaren bestimmt`;
+    $('mUndo').disabled = !Object.keys(M().per).length;
+    question('mQuestion', A, GO, `Kriterium ${c.letter}: ${esc(c.label)}`, `Welches Item ist bei „${esc(c.label)}“ besser – und wie viel besser?`, ' Nur dieses Kriterium zählt hier.', a => {
+      const m = M(); (m.per[c.letter] = m.per[c.letter] || []).push(a); m.log.push(c.letter); App().go(5);
+    });
+  }
+  function undoWeight() { if (M().crit.pop()) App().go(3); }
   function undo() {
-    const m = M(), listOf = d => d === '*' ? m.crit : m.opt[d];
+    const m = M();
     let d = m.log.pop();
-    while (d && !(listOf(d) || []).length) d = m.log.pop();
-    if (!d) d = Object.keys(m.opt).sort().pop() || (m.crit.length ? '*' : null);
+    while (d && !(m.per[d] || []).length) d = m.log.pop();
+    d = d || Object.keys(m.per).sort().pop();
     if (!d) return;
-    listOf(d).pop();
-    if (d !== '*' && !m.opt[d].length) delete m.opt[d];
-    App().go(3);
+    m.per[d].pop();
+    if (!m.per[d].length) delete m.per[d];
+    App().go(5);
   }
+  $('mWUndo').addEventListener('click', undoWeight);
   $('mUndo').addEventListener('click', undo);
   $('mBack2').addEventListener('click', () => App().go(2));
+  $('mToItems').addEventListener('click', () => App().go(4));
+  $('mBack4').addEventListener('click', () => App().go(4));
   document.addEventListener('keydown', e => {
-    if (App().mode() !== 'multi' || App().step() !== 3 || /INPUT|TEXTAREA/.test(e.target.tagName) || document.querySelector('dialog[open]')) return;
-    const b = document.querySelectorAll('#mQuestion .gpick');
+    const st = App().step();
+    if (App().mode() !== 'multi' || (st !== 3 && st !== 5) || /INPUT|TEXTAREA/.test(e.target.tagName) || document.querySelector('dialog[open]')) return;
+    const b = document.querySelectorAll(`#mstep${st} .gpick`);
     if (b.length === 6 && /^[1-6]$/.test(e.key)) b[+e.key - 1].click();
-    else if (e.key === 'Backspace' || (e.key === 'z' && (e.ctrlKey || e.metaKey))) { e.preventDefault(); undo(); }
+    else if (e.key === 'Backspace' || (e.key === 'z' && (e.ctrlKey || e.metaKey))) { e.preventDefault(); if (st === 3) undoWeight(); else undo(); }
   });
 
-  // ---------- Schritt 4: Ergebnis ----------
-  const list = xs => xs.map(o => `„${o.label}“`).join(' und ');
-  function summary(R) {
-    const [first] = R.rows, next = R.rows.find(r => r.rank > 1), gap = next ? 100 * (first.total - next.total) : 0;
-    const head = R.winners.length > 1 ? `Gleichauf vorn: ${list(R.winners)} mit je ${pct(100 * first.total)}.`
-      : `${list(R.winners)} liegt mit ${pct(100 * first.total)} vorn, ${App().fmt(gap)} Prozentpunkte vor ${list(R.rows.filter(r => r.rank === next.rank))}.`;
-    const close = R.winners.length === 1 && gap < 3 ? 'Der Abstand ist knapp. Es lohnt sich, die Gewichtung noch einmal zu prüfen.' : '';
-    const flips = R.winners.length > 1 ? [] : R.flips.map(f => `Ohne das Kriterium „${f.c.label}“ läge ${list(f.lead)} vorn.`);
-    return { head, notes: [close, ...flips].filter(Boolean), stable: R.winners.length === 1 && !flips.length && !close };
+  // ---------- Schritt 6: Ergebnis ----------
+  let scaleKey = '*'; // welcher Strahl gezeigt wird
+  function headline(R) {
+    const win = R.rows.filter(r => r.rank === 1).map(r => `„${r.label}“`).join(' und ');
+    return `Rang 1: ${win} mit ${R.rows[0].points} von ${R.max} Punkten${win.includes('“ und „') ? ' (gleichauf)' : ''}.`;
   }
   function renderResult() {
-    const R = analyses();
-    if (!R.crit) { App().go(2); return; }
-    if (!R.complete) { App().go(3); return; }
+    const R = analyses(), esc = App().esc;
+    if (!R.complete) { App().go(5); return; }
     evaluate(R);
-    const esc = App().esc, s = summary(R), max = R.rows[0].total;
     $('mResTitle').textContent = M().title.trim() || 'Ergebnis';
-    $('mSummary').innerHTML = `<p class="status ${s.stable ? 'ok' : ''}"><b>${esc(s.head)}</b></p>` +
-      (s.notes.length ? `<ul class="muted small">${s.notes.map(n => `<li>${esc(n)}</li>`).join('')}</ul>` : s.stable ? '<p class="muted small">Das Ergebnis ist stabil: Es bleibt gleich, wenn man ein beliebiges Kriterium weglässt.</p>' : '');
-    $('mRank').innerHTML = '<thead><tr><th>Rang</th><th></th><th>Option</th><th class="num">Gesamtwert</th><th></th></tr></thead><tbody>' +
-      R.rows.map(r => `<tr><td>${r.rank}.</td><td><b>${r.letter}</b></td><td class="kw">${esc(r.label)}</td><td class="num">${pct(100 * r.total)}</td><td class="barcell"><div class="bar" style="width:${100 * r.total / max}%"></div></td></tr>`).join('') + '</tbody>';
-    $('mTable').innerHTML = '<thead><tr><th>Kriterium</th><th class="num">Gewicht</th>' + R.rows.map(r => `<th class="num">${r.letter} · ${esc(r.label)}</th>`).join('') + '</tr></thead><tbody>' +
-      R.criteria.map((c, k) => ({ c, k })).sort((x, y) => R.w[y.k] - R.w[x.k] || x.k - y.k).map(({ c, k }) => {
-        const top = Math.max(...R.val[k]);
-        return `<tr><td class="kw"><b>${c.letter}</b> · ${esc(c.label)}</td><td class="num">${pct(100 * R.w[k])}</td>` +
-          R.rows.map(r => `<td class="num${R.val[k][r.i] === top ? ' best' : ''}">${pct(100 * R.val[k][r.i])}</td>`).join('') + '</tr>';
-      }).join('') + `<tr class="mtotal"><td>Gesamtwert</td><td class="num">100 %</td>${R.rows.map(r => `<td class="num">${pct(100 * r.total)}</td>`).join('')}</tr></tbody>`;
+    $('mSummary').innerHTML = `<p class="status ok">${esc(headline(R))}</p>`;
+    const cell = (i, extra) => { const r = R.of(i), [bg, fg] = colorOf(r.rank); return `<td><div class="mcell" style="background:${bg};color:${fg}"><b>${r.letter}</b> · ${esc(r.label)}${extra ? `<small>${extra}</small>` : ''}</div></td>`; };
+    $('mMatrix').innerHTML = '<thead><tr><th>Rang</th><th>Gesamtergebnis</th>' +
+      R.per.map(p => `<th>${esc(p.c.label)}<small>Gewicht ${p.c.weight} (${Math.round(100 * p.c.share)} %)</small></th>`).join('') + '</tr></thead><tbody>' +
+      R.rows.map((r, k) => `<tr><th>${k + 1}.</th>${cell(r.i, `${r.points} Punkte${r.rank !== k + 1 ? ` · Rang ${r.rank}` : ''}`)}${R.per.map(p => cell(p.list[k])).join('')}</tr>`).join('') + '</tbody>';
+    if (!R.per.some(p => p.c.letter === scaleKey)) scaleKey = '*';
+    $('mScalePick').innerHTML = [{ letter: '*', label: 'Gesamtergebnis' }, ...R.per.map(p => p.c)]
+      .map(c => `<button type="button" class="mini${c.letter === scaleKey ? ' primary' : ''}" aria-pressed="${c.letter === scaleKey}" data-scale="${c.letter}">${esc(c.label)}</button>`).join('');
+    const s = scale(R, scaleKey);
+    $('mScale').innerHTML = App().scaleSvg(s.rows, s.max);
+    $('mScaleNote').textContent = scaleKey === '*' ? 'Position = Punkte im Gesamtergebnis.' : 'Position = Skalenwert bei diesem Kriterium, aus den Stufen „etwas besser“ bis „viel besser“. Die Farben zeigen den Rang im Gesamtergebnis.';
   }
-  $('mEdit').addEventListener('click', () => App().go(2));
-  $('mBack3').addEventListener('click', () => { if (confirm('Letzte Antwort zurücknehmen, um sie zu korrigieren?')) undo(); });
+  $('mScalePick').addEventListener('click', e => { const b = e.target.closest('[data-scale]'); if (b) { scaleKey = b.dataset.scale; renderResult(); } });
+  $('mEditCrit').addEventListener('click', () => App().go(2));
+  $('mEditItems').addEventListener('click', () => App().go(4));
+  $('mBack5').addEventListener('click', () => { if (confirm('Letzte Antwort zurücknehmen, um sie zu korrigieren?')) undo(); });
 
   // ---------- PDF ----------
   $('mPdf').addEventListener('click', () => {
@@ -185,56 +209,60 @@
   function makePdf(R) {
     const a = App(), T = a.pdfText, title = M().title.trim();
     const P = a.pdfNew(title || 'Entscheidung mit mehreren Kriterien'), { doc, PW, M: X } = P;
-    const info = `${R.options.length} Optionen  ·  ${R.criteria.length} Kriterien  ·  ${new Date().toLocaleDateString('de-DE')}`;
-    const fit = (s, w) => { s = T(s); while (doc.getTextWidth(s) > w && s.length > 3) s = s.slice(0, -4) + '...'; return s; };
-    const s = summary(R);
-    P.header('Rangliste', info);
+    const inf = `${R.items.length} Items  ·  ${R.per.length} Kriterien  ·  ${new Date().toLocaleDateString('de-DE')}`;
+    const fit = (s, w) => { s = T(s); if (doc.getTextWidth(s) <= w) return s; while (doc.getTextWidth(s + '...') > w && s.length > 1) s = s.slice(0, -1); return s + '...'; };
+    const rgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
+    P.header('Ergebnis', inf);
+    const x0 = X + 10, cw = (PW - X - x0) / (R.per.length + 1), rh = 11;
     let y = 30;
-    doc.setFont('helvetica', 'bold'); doc.setFontSize(11);
-    const para = t => { const l = doc.splitTextToSize(T(t), PW - 2 * X); doc.text(l, X, y); y += l.length * 5 + 1; };
-    para(s.head);
-    doc.setFont('helvetica', 'normal'); doc.setFontSize(9.5);
-    s.notes.forEach(para);
-    y += 5;
-    R.rows.forEach(r => {
-      doc.setFont('helvetica', 'bold'); doc.setFontSize(10);
-      doc.text(`${r.rank}.  ${r.letter}`, X, y);
-      doc.setFont('helvetica', 'normal'); doc.text(fit(r.label, 100), X + 16, y);
-      doc.text(T(pct(100 * r.total)), X + 138, y, { align: 'right' });
-      doc.setFillColor(...P.accent); doc.rect(X + 144, y - 3.6, (PW - 2 * X - 144) * r.total / R.rows[0].total, 4.6, 'F');
-      y += 8;
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(10); doc.text(T(headline(R)), X, y); y += 10;
+    doc.setFontSize(9);
+    ['Gesamtergebnis', ...R.per.map(p => p.c.label)].forEach((h, j) => doc.text(fit(h, cw - 3), x0 + j * cw, y));
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(7.5); doc.setTextColor(93, 104, 119);
+    R.per.forEach((p, j) => doc.text(T(`Gewicht ${p.c.weight} (${Math.round(100 * p.c.share)} %)`), x0 + (j + 1) * cw, y + 4));
+    y += 7;
+    R.rows.forEach((r, k) => {
+      doc.setTextColor(28, 36, 48); doc.setFontSize(9); doc.text(`${k + 1}.`, X, y + 6);
+      [r.i, ...R.per.map(p => p.list[k])].forEach((i, j) => {
+        const o = R.of(i), [bg, fg] = colorOf(o.rank);
+        doc.setFillColor(...rgb(bg)); doc.rect(x0 + j * cw, y, cw - 1.5, rh - 1.5, 'F');
+        doc.setTextColor(...(fg === '#fff' ? [255, 255, 255] : [28, 36, 48]));
+        doc.setFont('helvetica', 'bold'); doc.setFontSize(9);
+        doc.text(fit(`${o.letter} · ${o.label}`, cw - 5), x0 + j * cw + 1.8, y + (j ? 6 : 4.4));
+        doc.setFont('helvetica', 'normal');
+        if (!j) { doc.setFontSize(7); doc.text(T(`${o.points} Punkte${o.rank !== k + 1 ? ` · Rang ${o.rank}` : ''}`), x0 + 1.8, y + 7.9); }
+      });
+      y += rh;
     });
-    P.header('Beitrag der Kriterien', info);
-    const lw = 72, cw = (PW - 2 * X - lw - 20) / R.rows.length;
-    y = 30; doc.setFontSize(9); doc.setFont('helvetica', 'bold');
-    doc.text('Kriterium', X, y); doc.text('Gewicht', X + lw + 16, y, { align: 'right' });
-    R.rows.forEach((r, j) => doc.text(fit(`${r.letter} · ${r.label}`, cw - 3), X + lw + 20 + (j + 1) * cw, y, { align: 'right' }));
-    doc.setDrawColor(200, 206, 214); doc.line(X, y + 2.5, PW - X, y + 2.5); y += 9;
-    R.criteria.map((c, k) => ({ c, k })).sort((p, q) => R.w[q.k] - R.w[p.k] || p.k - q.k).forEach(({ c, k }) => {
-      const top = Math.max(...R.val[k]);
-      doc.setFont('helvetica', 'normal'); doc.text(fit(`${c.letter} · ${c.label}`, lw - 4), X, y);
-      doc.text(T(pct(100 * R.w[k])), X + lw + 16, y, { align: 'right' });
-      R.rows.forEach((r, j) => { doc.setFont('helvetica', R.val[k][r.i] === top ? 'bold' : 'normal'); doc.text(T(pct(100 * R.val[k][r.i])), X + lw + 20 + (j + 1) * cw, y, { align: 'right' }); });
-      y += 8;
+    doc.setFontSize(8.5); doc.setTextColor(93, 104, 119);
+    doc.text(T('Farbe = Rang im Gesamtergebnis. Punkte = Summe aus Gewicht des Kriteriums × Rangpunkte des Items (letzter Rang = 1 Punkt).'), X, y + 5);
+    ['*', ...R.per.map(p => p.c.letter)].forEach(key => {
+      const s = scale(R, key), p = R.per.find(q => q.c.letter === key);
+      P.header(p ? `Strahl: ${p.c.label}` : 'Strahl: Gesamtergebnis', inf);
+      a.pdfScale(P, s.rows, s.max, 34);
     });
-    doc.line(X, y - 5, PW - X, y - 5); doc.setFont('helvetica', 'bold');
-    doc.text('Gesamtwert', X, y); doc.text('100 %', X + lw + 16, y, { align: 'right' });
-    R.rows.forEach((r, j) => doc.text(T(pct(100 * r.total)), X + lw + 20 + (j + 1) * cw, y, { align: 'right' }));
-    doc.setFont('helvetica', 'normal'); doc.setFontSize(8.5); doc.setTextColor(93, 104, 119);
-    doc.text(T('Zelle = Wert der Option bei diesem Kriterium (je Kriterium zusammen 100 %), fett = beste Option. Gesamtwert = Summe aus Gewicht × Wert.'), X, y + 9);
     doc.save((title ? a.fileSlug(title) + '-' : '') + 'entscheidung.pdf');
   }
 
   // ---------- Schnittstelle ----------
   window.PVMulti = {
     blank, sanitize, isEmpty,
-    render(step) { if (step === 2) renderInput(); else if (step === 3) renderCompare(); else renderResult(); },
+    render(step) {
+      if (step === 2) { $('mTitle').value = M().title; fill('mCriteria', CRIT, M().criteria, 'Kriterium'); info(); }
+      else if (step === 3) renderWeights();
+      else if (step === 4) { fill('mItems', ITEM, M().items, 'Item'); info(); }
+      else if (step === 5) renderCompare();
+      else renderResult();
+    },
     block(n) {
-      if (n > 4) return 'Diesen Schritt gibt es nur in der Wochenplanung.';
       if (n === 2) return null;
-      if (!ready()) return 'Bitte zuerst unter „Optionen“ mindestens zwei Optionen und zwei Kriterien erfassen.';
+      const C = critAnalysis();
+      if (!C) return 'Bitte zuerst mindestens zwei Kriterien erfassen.';
       if (n === 3) return null;
-      return analyses().complete ? null : 'Bitte zuerst alle Vergleiche beantworten.';
+      if (!C.complete) return 'Bitte zuerst alle Kriterien vergleichen.';
+      if (n === 4) return null;
+      if (items().length < 2) return 'Bitte zuerst mindestens zwei Items erfassen.';
+      return n === 5 || analyses().complete ? null : 'Bitte zuerst alle Vergleiche beantworten.';
     },
     complete: () => analyses().complete,
   };

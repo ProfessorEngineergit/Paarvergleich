@@ -627,8 +627,16 @@ button.link.danger { color: var(--t-red); padding-left: 0; }
 /* ---------- Entscheidungen mit mehreren Kriterien ---------- */
 .choice2 { grid-template-columns: repeat(2, 1fr); }
 @media (max-width: 600px) { .choice2 { grid-template-columns: 1fr; } }
-.mtable td.best { font-weight: 600; background: var(--accent-2); }
-.mtable .mtotal td { font-weight: 600; border-top: 2px solid var(--line); }
+.mmatrix { border-collapse: separate; border-spacing: 4px; width: 100%; }
+.mmatrix th { text-align: left; font-weight: 600; font-size: .88rem; vertical-align: bottom; padding: 4px; min-width: 110px; }
+.mmatrix th:first-child { min-width: 0; width: 34px; }
+.mmatrix tbody th { vertical-align: middle; }
+.mmatrix th small { display: block; font-weight: 400; color: var(--muted); }
+.mmatrix td { padding: 0; height: 1px; }
+.mcell { height: 100%; min-height: 44px; box-sizing: border-box; padding: 7px 10px; border-radius: 8px; font-size: .9rem; font-weight: 500; overflow-wrap: anywhere; display: flow-root; }
+.mcell small { display: block; font-size: .76rem; }
+.mpick { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
 
 /* Kurzmeldungen unter dem Seitenkopf: über den Karten, nicht dahinter */
 .top { z-index: 5; }
+.toast { pointer-events: none; }

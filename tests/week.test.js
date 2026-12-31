@@ -49,12 +49,17 @@ for(const v of ['v4','v5']){st.dir=path.join(TMP,v);h=await L.launch(null,8102,'
  await h.c.setOffline(true);await new Promise(r=>s.close(r)&&s.closeAllConnections());await h.p.reload();ok(v+': danach offline startbar',await h.p.isVisible('#steps'));await h.b.close();await new Promise(r=>s.listen(8102,r));}
 // Ab-/Anmelden mit nachgebautem Supabase; jsonb sortiert Schluessel um
 h=await L.launch(SUN,8102);await h.p.addInitScript(()=>{const sort=v=>Array.isArray(v)?v.map(sort):v&&typeof v==='object'?Object.fromEntries(Object.keys(v).sort((a,b)=>a.length-b.length||(a<b?-1:1)).map(k=>[k,sort(v[k])])):v;
- let cb,row=null;window.__row=()=>row;window.__in=()=>cb('SIGNED_IN',{user:{id:'u',email:'x@example.com'}});window.__edit=f=>{f(row.data);row.updated_at=new Date().toISOString();};
+ let cb,row=null;window.__row=()=>row;window.__in=()=>cb('SIGNED_IN',{user:{id:'u',email:'x@example.com'}});let ed=0;window.__edit=f=>{f(row.data);row.updated_at=new Date(Date.now()+1000*++ed).toISOString();};
  const q=t=>{const o={select:()=>o,eq:()=>o,in:()=>o,order:()=>o,delete:()=>o,upsert:r=>{if(t==='user_state')row={...r,data:sort(JSON.parse(JSON.stringify(r.data)))};return o;},single:async()=>({data:row}),maybeSingle:async()=>({data:row}),then:f=>f({data:[]})};return o;};
  Object.defineProperty(window,'supabase',{value:{createClient:()=>({from:q,rpc:async()=>({}),auth:{onAuthStateChange:f=>{cb=f;},signOut:async()=>cb('SIGNED_OUT',null)}})}});});
 await h.seed(seed(AB(),{plan:[L.wk('2026-12-28',[L.proj('n','N53',{ahead:true})])]}));await h.p.evaluate(()=>__in());await h.p.waitForTimeout(300);
 const relog=async()=>{await h.p.click('#acctBtn');await h.p.click('[data-a=logout]');await h.p.waitForTimeout(100);await h.p.click('#acctClose');};
 await relog();await h.p.evaluate(()=>PVApp.go(5));await h.p.evaluate(()=>__in());await h.p.waitForTimeout(300);
 ok('Ab-/Anmelden ohne Konflikt-Dialog',!(await h.p.isVisible('[data-a=useRemote]')),0);q=await h.st();ok('Ab-/Anmelden: Daten vollstaendig',q.cur.includes('A/open')&&q.plan.length===1,q);
+// Altes Geraet speichert ohne Entscheidungen: hier bleiben sie erhalten und kommen zurueck ins Konto; geleerte bleiben leer
+const abgleich=async f=>{await h.p.waitForTimeout(1500);await h.p.evaluate(f);await h.p.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));await h.p.waitForTimeout(1600);return h.p.evaluate(()=>[PVApp.getState().multi.items[0],(__row().data.app.multi||{items:['fehlt']}).items[0],PVApp.getState().title]);};
+await h.p.evaluate(()=>{PVApp.multi().items[0]='Opt';PVApp.save();});
+q=await abgleich(()=>__edit(d=>{delete d.app.multi;d.app.title='vom alten Geraet';}));ok('altes Geraet loescht keine Entscheidung',q.join()==='Opt,Opt,vom alten Geraet',q);
+q=await abgleich(()=>__edit(d=>{d.app.multi.items[0]='';}));ok('auf anderem Geraet geleert: auch hier leer',q[0]===''&&q[1]==='',q);
 await relog();await h.p.evaluate(()=>{__edit(d=>{d.week.cur.projects[0].label='anders';});__in();});await h.p.waitForTimeout(300);ok('echter Unterschied fragt weiterhin',await h.p.isVisible('[data-a=useRemote]'),0);ok('keine Fehler',!h.errs.length,h.errs);await h.b.close();
 console.log(n+' Pruefungen, '+bad+' fehlgeschlagen');s.close();process.exit(bad?1:0);})().catch(e=>{console.error(e);process.exit(1)});
